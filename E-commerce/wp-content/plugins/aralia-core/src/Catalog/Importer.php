@@ -235,7 +235,7 @@ final class Importer {
 	 * @return void
 	 */
 	private static function record_applied_price( int $id, \WC_Product $product ): void {
-		$price = (int) $product->get_regular_price();
+		$price = (int) round( (float) $product->get_regular_price() ); // Mismo redondeo que `PriceHistory`.
 		if ( $price > 0 ) {
 			ProductMeta::record_price( $id, $price );
 		}

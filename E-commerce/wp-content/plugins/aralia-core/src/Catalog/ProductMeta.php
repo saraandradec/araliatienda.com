@@ -111,11 +111,11 @@ final class ProductMeta {
 				);
 			}
 		}
-		return $out;
+		return array_slice( $out, -PriceHistory::MAX ); // El tope vale en cualquier escritura de la meta.
 	}
 
 	/**
-	 * Quita de las escrituras por wc/v3 las claves privadas (costo, historial, swatch y marca de bloqueo): solo las escriben el importador y el alta rápida.
+	 * Quita de las escrituras por wc/v3 las claves privadas (costo, historial, swatch y marca de bloqueo): solo las escriben el importador, el alta rápida y `PriceHistory::on_save` (partiendo siempre de lo guardado).
 	 *
 	 * @param mixed            $product Producto.
 	 * @param \WP_REST_Request $request Petición.
@@ -299,13 +299,10 @@ final class ProductMeta {
 	 * @return array<int,array{price:int,since:string}>
 	 */
 	public static function record_price( int $product_id, int $new_price, ?int $now = null ): array {
-		$history = self::sanitize_price_history( get_post_meta( $product_id, '_ara_price_history', true ) );
-		$last    = $history ? end( $history ) : null;
-		if ( null === $last || (int) $last['price'] !== $new_price ) {
-			$history[] = array(
-				'price' => $new_price,
-				'since' => gmdate( 'Y-m-d H:i:s', $now ?? time() ),
-			);
+		$stored  = get_post_meta( $product_id, '_ara_price_history', true );
+		$history = PriceHistory::record( $stored, (float) $new_price, $now ?? \Aralia\Support\Clock::now() ); // Un solo escritor: tope de 20, orden y redondeo.
+		$before  = is_array( $stored ) ? $stored : array();
+		if ( $before !== $history ) {
 			update_post_meta( $product_id, '_ara_price_history', $history );
 		}
 		return $history;

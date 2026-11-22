@@ -31,8 +31,9 @@ class CityRateMethod extends \WC_Shipping_Method {
 		$this->instance_id        = absint( $instance_id );
 		$this->method_title       = 'Envío por ciudad (Aralía)';
 		$this->method_description = 'Tarifa metropolitana y nacional por ciudad; bloquea las ciudades fuera de la lista.';
-		$this->supports           = array( 'shipping-zones', 'instance-settings' );
+		$this->supports           = array( 'shipping-zones' );
 		$this->title              = 'Envío';
+		$this->tax_status         = 'none'; // El costo publicado es el que se cobra (FR-055): si se activa el IVA (T146) no se le suma al envío sin decidirlo.
 	}
 
 	/**
@@ -42,6 +43,9 @@ class CityRateMethod extends \WC_Shipping_Method {
 	 */
 	public static function register(): void {
 		add_filter( 'woocommerce_shipping_methods', array( self::class, 'add_method' ) );
+		// Al fijar o cambiar las tarifas, los carritos abiertos recalculan (WooCommerce guarda las tarifas por paquete en la sesión).
+		add_action( 'add_option_' . CityRate::OPTION, array( self::class, 'flush_rates_cache' ) );
+		add_action( 'update_option_' . CityRate::OPTION, array( self::class, 'flush_rates_cache' ) );
 	}
 
 	/**
@@ -57,15 +61,31 @@ class CityRateMethod extends \WC_Shipping_Method {
 	}
 
 	/**
+	 * Invalida las tarifas de envío en caché.
+	 *
+	 * @return void
+	 */
+	public static function flush_rates_cache(): void {
+		if ( class_exists( '\\WC_Cache_Helper' ) ) {
+			\WC_Cache_Helper::get_transient_version( 'shipping', true );
+		}
+	}
+
+	/**
 	 * Calcula la tarifa del paquete.
 	 *
 	 * @param array<string,mixed> $package Paquete (`destination.city`).
 	 * @return void
 	 */
 	public function calculate_shipping( $package = array() ): void {
-		$city  = is_array( $package ) && isset( $package['destination']['city'] ) && is_string( $package['destination']['city'] ) ? $package['destination']['city'] : '';
-		$rates = get_option( CityRate::OPTION, array() );
-		$quote = CityRate::quote( $city, array_map( 'strval', (array) apply_filters( 'aralia_national_cities', array() ) ), is_array( $rates ) ? $rates : array() );
+		$dest    = is_array( $package ) && isset( $package['destination'] ) && is_array( $package['destination'] ) ? $package['destination'] : array();
+		$city    = isset( $dest['city'] ) && is_string( $dest['city'] ) ? $dest['city'] : '';
+		$country = isset( $dest['country'] ) && is_string( $dest['country'] ) ? $dest['country'] : '';
+		$state   = isset( $dest['state'] ) && is_string( $dest['state'] ) ? $dest['state'] : '';
+		$rates   = get_option( CityRate::OPTION, array() );
+		$cities  = array_values( array_filter( (array) apply_filters( 'aralia_national_cities', array() ), 'is_string' ) );
+		// País y departamento vacíos NO se toleran: sin ellos no se puede garantizar la zona metropolitana (homónimos fuera de Antioquia).
+		$quote = CityRate::quote( $city, $cities, is_array( $rates ) ? $rates : array(), $country, $state );
 		if ( '' !== $quote['blocked'] || null === $quote['cost'] ) {
 			return; // Sin método de envío no hay pago: ciudad fuera de la lista o tarifa sin definir.
 		}

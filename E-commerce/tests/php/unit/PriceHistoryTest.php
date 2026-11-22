@@ -108,26 +108,37 @@ final class PriceHistoryTest extends TestCase {
 		);
 	}
 
-	public function test_the_most_recent_qualifying_higher_price_wins_and_short_lived_ones_are_skipped(): void {
+	public function test_only_the_immediately_previous_price_can_be_struck_not_an_older_one_over_a_lower_intermediate(): void {
 		$history = array(
+			array(
+				'price' => 100000,
+				'since' => $this->ago( 100 ),
+			),
+			array(
+				'price' => 80000,
+				'since' => $this->ago( 60 ),
+			),  // Duró 60 días.
+			array(
+				'price' => 90000,
+				'since' => $this->ago( 2 ),
+			),   // Actual: sube a 90.000 hace 2 días.
+		);
+		$this->assertNull( PriceHistory::strike_price( $history, 90000, self::NOW ), 'El anterior (80.000) es más bajo: no se rescata el 100.000' );
+		$short = array(
 			array(
 				'price' => 60000,
 				'since' => $this->ago( 100 ),
 			),
 			array(
-				'price' => 55000,
-				'since' => $this->ago( 60 ),
-			),  // Duró 60 días.
-			array(
 				'price' => 70000,
 				'since' => $this->ago( 30 ),
-			),  // Duró 3 días: no cuenta.
+			),  // Duró 3 días.
 			array(
 				'price' => 40000,
 				'since' => $this->ago( 27 ),
 			),
 		);
-		$this->assertSame( 55000.0, PriceHistory::strike_price( $history, 40000.0, self::NOW ) );
+		$this->assertNull( PriceHistory::strike_price( $short, 40000, self::NOW ), 'El anterior duró solo 3 días y no se salta para tachar uno más viejo' );
 	}
 
 	public function test_a_history_whose_last_entry_is_not_the_current_price_shows_nothing(): void {
@@ -161,6 +172,26 @@ final class PriceHistoryTest extends TestCase {
 			),
 		);
 		$this->assertSame( 50000.0, PriceHistory::strike_price( $history, 40000.0, self::NOW ) );
+	}
+
+	public function test_decimal_prices_round_like_the_importer_and_never_make_two_entries_for_the_same_price(): void {
+		$h = PriceHistory::record( array(), 49999.6, self::NOW - 40 * 86400 );
+		$this->assertSame( 50000, $h[0]['price'] );
+		$this->assertCount( 1, PriceHistory::record( $h, 50000.0, self::NOW ), '49999.6 y 50000 son el mismo precio COP' );
+		$this->assertCount( 1, PriceHistory::record( $h, 49999.9, self::NOW ) );
+		$this->assertSame(
+			50000,
+			PriceHistory::record(
+				array(
+					array(
+						'price' => 49999.5,
+						'since' => $this->ago( 3 ),
+					),
+				),
+				50000.0,
+				self::NOW
+			)[0]['price']
+		);
 	}
 
 	public function test_record_appends_only_real_price_changes_and_caps_the_list(): void {

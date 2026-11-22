@@ -36,6 +36,27 @@ final class CityRateTest extends TestCase {
 		$this->assertSame( CityRate::METRO, CityRate::zone( 'Medellín', array() ), 'Una metropolitana no depende de la lista nacional' );
 	}
 
+	public function test_the_metropolitan_zone_requires_antioquia_and_colombia_so_homonyms_pay_the_national_rate(): void {
+		$national = array( 'Barbosa', 'Caldas', 'Cali' );
+		$this->assertSame( CityRate::METRO, CityRate::zone( 'Barbosa', $national, 'CO', 'CO-ANT' ) );
+		$this->assertSame( CityRate::NATIONAL, CityRate::zone( 'Barbosa', $national, 'CO', 'CO-SAN' ), 'Barbosa (Santander) paga la tarifa nacional' );
+		$this->assertSame( CityRate::NATIONAL, CityRate::zone( 'Caldas', $national, 'CO', 'CO-BOY' ) );
+		$this->assertNull( CityRate::zone( 'Barbosa', array(), 'CO', 'CO-SAN' ), 'Un homónimo que no está en la lista nacional no tiene envío' );
+		$this->assertNull( CityRate::zone( 'Medellín', $national, 'US', 'CO-ANT' ), 'Otro país: sin envío' );
+		$this->assertNull( CityRate::zone( 'Medellín', array(), 'CO', '' ), 'Sin departamento no se puede garantizar la zona metropolitana' );
+	}
+
+	public function test_dane_names_with_commas_parentheses_and_decomposed_accents_match(): void {
+		$national = array( 'Bogotá, D.C.', 'Armero (Guayabal)', 'San Andrés de Tumaco' );
+		$this->assertSame( CityRate::NATIONAL, CityRate::zone( 'Bogotá D.C.', $national ) );
+		$this->assertSame( CityRate::NATIONAL, CityRate::zone( 'bogota, d.c.', $national ) );
+		$this->assertSame( CityRate::NATIONAL, CityRate::zone( 'Armero Guayabal', $national ) );
+		$this->assertSame( CityRate::NATIONAL, CityRate::zone( "San Andre\u{0301}s de Tumaco", $national ), 'Tilde descompuesta (NFD)' );
+		$this->assertSame( CityRate::METRO, CityRate::zone( "Medelli\u{0301}n", array() ) );
+		$this->assertNull( CityRate::zone( 'A', $national ), 'Una ciudad de un carácter no existe' );
+		$this->assertNull( CityRate::zone( str_repeat( 'a', 5000 ), $national ), 'La entrada se acota antes de procesarla' );
+	}
+
 	public function test_the_cost_comes_from_the_configured_rates_and_an_undefined_rate_blocks(): void {
 		$rates = array(
 			'metro'    => 8000,
@@ -46,6 +67,8 @@ final class CityRateTest extends TestCase {
 		$this->assertNull( CityRate::cost( CityRate::NATIONAL, array( 'metro' => 8000 ) ), 'Tarifa sin definir: no se inventa un costo' );
 		$this->assertNull( CityRate::cost( CityRate::METRO, array( 'metro' => -1 ) ) );
 		$this->assertNull( CityRate::cost( CityRate::METRO, array( 'metro' => 'gratis' ) ) );
+		$this->assertNull( CityRate::cost( CityRate::METRO, array( 'metro' => '1e999' ) ), 'Infinito no es una tarifa' );
+		$this->assertNull( CityRate::cost( CityRate::METRO, array( 'metro' => 99999999 ) ), 'Una tarifa absurda tampoco' );
 		$this->assertNull( CityRate::cost( null, $rates ) );
 		$this->assertSame( 0.0, CityRate::cost( CityRate::METRO, array( 'metro' => 0 ) ), 'Envío gratis explícito sí es válido' );
 	}

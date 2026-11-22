@@ -11,8 +11,8 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Funciones puras sobre la meta `_ara_price_history` (lista de {price: COP entero, since: `Y-m-d H:i:s` UTC; la última entrada es el precio vigente; mismo formato que `ProductMeta::record_price`, que usa el importador). Un precio tachado SOLO se
- * muestra si el producto estuvo a ese precio, más alto que el actual, al menos 14 días seguidos antes de bajar: se cuenta desde que ese precio
- * empezó hasta que cambió. Si el precio cambió sin registrarse (la última entrada no es el precio actual) no se inventa nada.
+ * muestra si el precio INMEDIATAMENTE ANTERIOR es más alto que el actual y duró al menos 14 días seguidos antes de bajar (regla conservadora:
+ * un precio más viejo no se «rescata» por encima de uno intermedio más bajo, que sería publicidad engañosa). Si el precio cambió sin registrarse (la última entrada no es el precio actual) no se inventa nada.
  */
 final class PriceHistory {
 
@@ -21,18 +21,19 @@ final class PriceHistory {
 	public const MAX      = 20;
 
 	/**
-	 * Engancha el registro del historial y apaga el «en oferta» nativo de WooCommerce en la tienda: el único tachado válido es el de `strike_for`.
+	 * Engancha el registro del historial. El precio de oferta nativo se elimina en el origen (`on_save`): el único tachado válido es el de `strike_for`.
 	 *
 	 * @return void
 	 */
 	public static function register(): void {
 		add_action( 'woocommerce_before_product_object_save', array( self::class, 'on_save' ), 10, 1 );
-		add_filter( 'woocommerce_product_is_on_sale', array( self::class, 'never_on_sale' ), 10, 1 );
-		add_filter( 'woocommerce_variation_is_on_sale', array( self::class, 'never_on_sale' ), 10, 1 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Gancho de WooCommerce.
 	}
 
 	/**
-	 * Registra el precio regular (el precio del catálogo) cuando cambia, al guardar un producto o una variación.
+	 * Al guardar un producto o variación: (1) elimina el precio de oferta nativo y sus fechas (el precio es siempre el del catálogo: T086; el
+	 * tachado de WooCommerce, también el de los bloques y la Store API, no verifica los 14 días) y (2) registra el precio regular vigente.
+	 * El historial se parte SIEMPRE del valor guardado en la base de datos, nunca del que traiga el objeto: un guardado solo puede AÑADIR el
+	 * precio vigente (no se puede falsificar por importación CSV ni por código que escriba la meta).
 	 *
 	 * @param mixed $product Producto que WooCommerce va a guardar.
 	 * @return void
@@ -41,14 +42,19 @@ final class PriceHistory {
 		if ( ! $product instanceof \WC_Product ) {
 			return;
 		}
+		if ( '' !== (string) $product->get_sale_price( 'edit' ) || null !== $product->get_date_on_sale_from( 'edit' ) || null !== $product->get_date_on_sale_to( 'edit' ) ) {
+			$product->set_sale_price( '' );
+			$product->set_date_on_sale_from( null );
+			$product->set_date_on_sale_to( null );
+		}
 		$price = (float) $product->get_regular_price( 'edit' );
 		if ( 1 > $price ) {
 			return;
 		}
+		$stored  = $product->get_id() > 0 ? get_post_meta( $product->get_id(), self::META, true ) : array();
+		$updated = self::record( $stored, $price, \Aralia\Support\Clock::now() );
 		$current = $product->get_meta( self::META, true );
-		$updated = self::record( $current, $price, \Aralia\Support\Clock::now() );
-		$before  = is_array( $current ) ? $current : array();
-		if ( $before !== $updated ) {
+		if ( ( is_array( $current ) ? $current : array() ) !== $updated ) {
 			$product->update_meta_data( self::META, $updated );
 		}
 	}
@@ -60,17 +66,7 @@ final class PriceHistory {
 	 * @return float|null
 	 */
 	public static function strike_for( \WC_Product $product ): ?float {
-		return self::strike_price( $product->get_meta( self::META, true ), (float) $product->get_regular_price(), \Aralia\Support\Clock::now() );
-	}
-
-	/**
-	 * Fuera del panel, WooCommerce nunca marca «en oferta»: su tachado (precio de oferta) no verifica los 14 días.
-	 *
-	 * @param mixed $on_sale Valor de WooCommerce.
-	 * @return bool
-	 */
-	public static function never_on_sale( $on_sale ): bool {
-		return is_admin() ? (bool) $on_sale : false;
+		return self::strike_price( $product->get_meta( self::META, true ), (float) $product->get_regular_price( 'edit' ), \Aralia\Support\Clock::now() );
 	}
 
 	/**
@@ -87,12 +83,11 @@ final class PriceHistory {
 		if ( $count < 2 || $now < 0 || abs( $entries[ $count - 1 ]['price'] - $current ) > 0.5 ) {
 			return null;
 		}
-		// Del más reciente al más antiguo: el primer precio MÁS ALTO que el actual y que duró lo suficiente.
-		for ( $i = $count - 2; $i >= 0; $i-- ) {
-			$lasted = $entries[ $i + 1 ]['at'] - $entries[ $i ]['at'];
-			if ( $entries[ $i ]['price'] > $current + 0.5 && $lasted >= self::MIN_DAYS * 86400 ) {
-				return (float) $entries[ $i ]['price'];
-			}
+		// Solo el precio INMEDIATAMENTE anterior: tiene que ser más alto que el actual y haber durado el mínimo antes de bajar.
+		$previous = $entries[ $count - 2 ];
+		$lasted   = $entries[ $count - 1 ]['at'] - $previous['at'];
+		if ( $previous['price'] > $current + 0.5 && $lasted >= self::MIN_DAYS * 86400 ) {
+			return (float) $previous['price'];
 		}
 		return null;
 	}
@@ -144,11 +139,11 @@ final class PriceHistory {
 				unset( $e );
 				continue;
 			}
-			if ( (int) $entry['price'] <= 0 ) {
+			if ( 1 > (int) round( (float) $entry['price'] ) ) {
 				continue;
 			}
 			$out[] = array(
-				'price' => (int) $entry['price'],
+				'price' => (int) round( (float) $entry['price'] ),
 				'at'    => $at,
 			);
 		}

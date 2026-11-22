@@ -83,13 +83,48 @@ final class PriceHistoryHooksTest extends IsolatedTestCase {
 		$this->assertCount( 1, wc_get_product( $var->get_id() )->get_meta( PriceHistory::META, true ) );
 	}
 
-	public function test_woocommerce_never_marks_a_product_on_sale_in_the_shop_so_its_own_strike_is_off(): void {
+	public function test_a_sale_price_is_removed_on_save_so_no_surface_can_show_an_unverified_strike(): void {
 		$p = new \WC_Product_Simple();
 		$p->set_name( 'Con oferta ' . wp_rand() );
 		$p->set_regular_price( '50000' );
 		$p->set_sale_price( '30000' );
+		$p->set_date_on_sale_from( gmdate( 'Y-m-d', time() - DAY_IN_SECONDS ) );
 		$p->save();
 		$this->products[] = $p->get_id();
-		$this->assertFalse( wc_get_product( $p->get_id() )->is_on_sale(), 'Un precio de oferta no verificado nunca se tacha' );
+		$fresh            = wc_get_product( $p->get_id() );
+		$this->assertSame( '', $fresh->get_sale_price( 'edit' ) );
+		$this->assertNull( $fresh->get_date_on_sale_from( 'edit' ) );
+		$this->assertFalse( $fresh->is_on_sale() );
+		$this->assertSame( '50000', (string) $fresh->get_price(), 'Se cobra el precio del catálogo' );
+		$this->assertSame( '', (string) $fresh->get_sale_price(), 'Tampoco lo expone la Store API ni la REST' );
+	}
+
+	public function test_the_history_always_starts_from_what_is_stored_so_it_cannot_be_forged_through_the_object(): void {
+		$p      = $this->product( '40000' );
+		$forged = array(
+			array(
+				'price' => 90000,
+				'since' => '2020-01-01 00:00:00',
+			),
+			array(
+				'price' => 40000,
+				'since' => '2020-06-01 00:00:00',
+			),
+		);
+		$obj    = wc_get_product( $p->get_id() );
+		$obj->update_meta_data( PriceHistory::META, $forged );
+		$obj->save();
+		$stored = wc_get_product( $p->get_id() )->get_meta( PriceHistory::META, true );
+		$this->assertCount( 1, $stored, 'Lo que traía el objeto no vale: se parte de la base de datos' );
+		$this->assertNull( PriceHistory::strike_for( wc_get_product( $p->get_id() ) ), 'Sin tachado falso' );
+	}
+
+	public function test_the_history_never_exceeds_the_cap_through_the_importer_writer_either(): void {
+		$p = $this->product( '1000' );
+		for ( $i = 1; $i <= PriceHistory::MAX + 6; $i++ ) {
+			Clock::advance( DAY_IN_SECONDS );
+			\Aralia\Catalog\ProductMeta::record_price( $p->get_id(), 1000 + $i * 10, Clock::now() );
+		}
+		$this->assertCount( PriceHistory::MAX, get_post_meta( $p->get_id(), PriceHistory::META, true ) );
 	}
 }
