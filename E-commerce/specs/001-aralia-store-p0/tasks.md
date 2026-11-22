@@ -262,6 +262,8 @@ description: "Tareas de implementación — Aralía Beauty Store P0"
 ---
 
 ## Phase 3: User Story 1 — Comprar una pieza suelta desde el celular (Priority: P1) 🎯 MVP
+> **Desviación autorizada (2026-11-21)**: Sara decidió empezar US1 ANTES de cerrar la puerta T073 (faltan T069, T071 y T072, que dependen de Wompi, staging y SAQ A). No se despliega ni se abre nada de US1 hasta que T073 esté firmada; los gates T0 de cada bloque siguen aplicando.
+> **Bloque L de US1 (T077, T080 parcial, T081, T090 parcial)**: lógica pura con pruebas unitarias (`PriceHistoryTest`, `RecommendedOrderTest`, `CityRateTest`: 18) e integración (`PriceHistoryHooksTest`, `CityRateMethodTest`). `PriceHistory` registra el precio regular al guardar (formato `{price, since}` del importador), `strike_for( producto )` da el tachado solo con ≥ 14 días y WooCommerce nunca marca «en oferta» fuera del panel (T083 debe usar `strike_for`).
 
 **Goal**: entrar → elegir → pagar con una mano en 360 px, sin escribir a nadie.
 **Independent Test**: con una pieza publicada con stock, una persona de prueba completa la compra en 360 px con cada medio en Sandbox y el pedido aparece pagado.
@@ -271,14 +273,14 @@ description: "Tareas de implementación — Aralía Beauty Store P0"
 - [ ] T074 [P] [US1] Escribir el E2E de la compra de una pieza suelta en 360×740 (Labios sin tono → carrito lateral → checkout → widget → Gracias → correo) en `tests/e2e/us1-single-item.spec.ts`
 - [ ] T075 [P] [US1] Escribir el E2E del buscador ("corectol" → "corrector") y de "Avísame cuando vuelva" en `tests/e2e/us1-search-and-alerts.spec.ts`
 - [ ] T076 [P] [US1] Escribir la prueba de tono: Piel y lápices de Cejas no se agregan sin tono; Labios, Ojos y Pestañas nunca lo piden (SC-003). En `tests/e2e/us1-tone-rules.spec.ts`
-- [ ] T077 [P] [US1] Escribir las pruebas unitarias de envío por ciudad, precio tachado (14 días) y orden recomendado en `tests/php/unit/{CityRateTest,PriceHistoryTest,RecommendedOrderTest}.php`
+- [X] T077 [P] [US1] Escribir las pruebas unitarias de envío por ciudad, precio tachado (14 días) y orden recomendado en `tests/php/unit/{CityRateTest,PriceHistoryTest,RecommendedOrderTest}.php`
 - [ ] T078 [P] [US1] Escribir la prueba de payload de analítica: sin PII en claro hacia GA4 ni Meta, `em`/`ph` con hash, `page_location` sin `key=`, ningún tag en checkout, order-pay ni Gracias, y `purchase` una sola vez (SC-012). En `tests/php/integration/AnalyticsPayloadTest.php`
 
 ### Implementation
 
 - [ ] T079 [US1] Implementar el selector de tono, `localStorage` (`aralia_tone`) y el rechazo en el servidor de una pieza variable sin variación en `core/src/Tone/` y `core/blocks/tone-selector/`
-- [ ] T080 [US1] Implementar el orden recomendado (afinidad de tono y look → disponible → `total_sales`; variante `?tono=`) en `core/src/Catalog/RecommendedOrder.php`
-- [ ] T081 [P] [US1] Implementar el precio tachado con historial de 14 días o más (RN-05) en `core/src/Catalog/PriceHistory.php`
+- [ ] T080 **PARCIAL** (hecho `Catalog/RecommendedOrder` puro: `sort` estable por afinidad de tono y look → disponible → ventas, y `tone_param` que solo acepta familias conocidas; falta cablearlo a la consulta del listado con `?tono=` y el look guardado: T084) [US1] Implementar el orden recomendado (afinidad de tono y look → disponible → `total_sales`; variante `?tono=`) en `core/src/Catalog/RecommendedOrder.php`
+- [X] T081 [P] [US1] Implementar el precio tachado con historial de 14 días o más (RN-05) en `core/src/Catalog/PriceHistory.php`
 - [ ] T082 [P] [US1] Implementar `GET /aralia/v1/availability` (cacheable 60 s, purga por etiqueta) y la hidratación en el navegador en `core/src/Rest/Availability.php` y `theme/assets/js/availability.js`
 - [ ] T083 [US1] Crear el bloque de tarjeta de producto: swatch antes del nombre, etiquetas Nuevo (21 días), Últimas unidades (3 o menos, real) y Agotado, botón "Agregar", y selector de tono solo en Piel y lápices de cejas. En `core/blocks/product-card/`
 - [ ] T084 [US1] Crear la plantilla de listado: encabezado con foto, propuesta y conteo; Product Collection + Product Filters (marca, color, look, tono, precio, disponibilidad) con URL compartible; orden. En `theme/templates/archive-product.html` y `theme/templates/taxonomy-product_cat.html`
@@ -294,7 +296,7 @@ description: "Tareas de implementación — Aralía Beauty Store P0"
   - "Complétala" con 2 piezas, aviso de pieza agotada con alternativa y barra de envío gratis solo si hay monto configurado.
   - Código plegado; "Pagar" con el total y sellos de pago.
 - [ ] T089 [US1] Implementar los campos del checkout con la Additional Checkout Fields API (ciudad con autocompletado DANE, indicaciones en texto plano con prueba de carga XSS, términos obligatorios con declaración de mayoría de edad, novedades sin marcar) y el widget de Turnstile del lado del navegador que envía el token en `extensions.aralia`. Reemplaza el checkout provisional T049. En `core/src/Checkout/Fields.php`, `core/assets/checkout-turnstile.js` y `core/assets/dane-municipios.json` **Cablear (T036)**: `AbuseLimits::evaluate_checkout()` antes de crear el pedido; decisión `challenge` => exigir el desafío visible de Turnstile; `block` => rechazar. **Turnstile**: el widget debe fijar `data-action="checkout"`, enviar el token en `extensions.aralia.turnstile_token`, y **renovarse tras cada respuesta de error del POST** (el token es de un solo uso y el reintento es otro POST); el `hostname` de Cloudflare debe coincidir con el de `home_url()` (apex frente a `www`); E2E que lo compruebe.
-- [ ] T090 [US1] Implementar el método de envío `aralia_city_rate` (10 municipios metropolitanos y tarifa nacional; una ciudad fuera de la lista bloquea el pago) en `core/src/Shipping/CityRate.php`
+- [ ] T090 **PARCIAL** (hecho `Shipping/CityRate` puro y el método de WooCommerce `CityRateMethod` registrado: sin ciudad en la lista o con la tarifa sin definir NO ofrece envío y bloquea el pago; faltan: añadir el método a la zona de Colombia y retirar el envío provisional de T049, el catálogo DANE de municipios (filtro `aralia_national_cities`, T089) y fijar `aralia_rates`, que es decisión de Sara) [US1] Implementar el método de envío `aralia_city_rate` (10 municipios metropolitanos y tarifa nacional; una ciudad fuera de la lista bloquea el pago) en `core/src/Shipping/CityRate.php`
 - [ ] T091 [US1] Crear la página Gracias sin terceros, con consulta a `order-status`, tiempos y qué sigue, en `theme/templates/order-confirmation.html` y `core/src/Checkout/ThankYou.php`
 - [ ] T092 [US1] Ofrecer crear una cuenta opcional después de comprar y recuperar el carrito persistente al iniciar sesión (FR-045; la página de cuenta completa es P1) en `core/src/Checkout/PostPurchaseAccount.php`
 - [ ] T093 [US1] Implementar el índice de búsqueda tolerante a errores y `GET /aralia/v1/search/suggest` en `core/src/Search/` y `core/src/Rest/SearchSuggest.php`

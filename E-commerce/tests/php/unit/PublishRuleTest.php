@@ -48,22 +48,89 @@ final class PublishRuleTest extends TestCase {
 
 	public function test_color_requires_swatch(): void {
 		$this->assertSame( array( 'swatch' ), PublishRule::evaluate( $this->facts( array( 'has_color' => true ) ) ) );
-		$this->assertSame( array(), PublishRule::evaluate( $this->facts( array( 'has_color' => true, 'has_swatch' => true ) ) ) );
+		$this->assertSame(
+			array(),
+			PublishRule::evaluate(
+				$this->facts(
+					array(
+						'has_color'  => true,
+						'has_swatch' => true,
+					)
+				)
+			)
+		);
 	}
 
 	public function test_tone_dependent_without_variations_is_incomplete(): void {
-		$missing = PublishRule::evaluate( $this->facts( array( 'tone_dependent' => true, 'manages_stock' => true, 'stock' => 5 ) ) );
+		$missing = PublishRule::evaluate(
+			$this->facts(
+				array(
+					'tone_dependent' => true,
+					'manages_stock'  => true,
+					'stock'          => 5,
+				)
+			)
+		);
 		$this->assertContains( 'variaciones', $missing );
 	}
 
 	public function test_stock_is_evaluated_across_variations(): void {
-		$ok  = array( 'has_swatch' => true, 'manages_stock' => true, 'stock' => 0 );
-		$buy = array( 'has_swatch' => true, 'manages_stock' => true, 'stock' => 3 );
-		$this->assertSame( array(), PublishRule::evaluate( $this->facts( array( 'tone_dependent' => true, 'variations' => array( $ok, $buy ) ) ) ), 'Basta una variación con stock' );
-		$this->assertSame( array( 'sin_stock' ), PublishRule::evaluate( $this->facts( array( 'tone_dependent' => true, 'variations' => array( $ok ) ) ) ) );
+		$ok  = array(
+			'has_swatch'    => true,
+			'manages_stock' => true,
+			'stock'         => 0,
+		);
+		$buy = array(
+			'has_swatch'    => true,
+			'manages_stock' => true,
+			'stock'         => 3,
+		);
+		$this->assertSame(
+			array(),
+			PublishRule::evaluate(
+				$this->facts(
+					array(
+						'tone_dependent' => true,
+						'variations'     => array( $ok, $buy ),
+					)
+				)
+			),
+			'Basta una variación con stock'
+		);
+		$this->assertSame(
+			array( 'sin_stock' ),
+			PublishRule::evaluate(
+				$this->facts(
+					array(
+						'tone_dependent' => true,
+						'variations'     => array( $ok ),
+					)
+				)
+			)
+		);
 		$no_swatch = array_merge( $buy, array( 'has_swatch' => false ) );
-		$this->assertSame( array( 'swatch_variacion' ), PublishRule::evaluate( $this->facts( array( 'tone_dependent' => true, 'variations' => array( $buy, $no_swatch ) ) ) ) );
+		$this->assertSame(
+			array( 'swatch_variacion' ),
+			PublishRule::evaluate(
+				$this->facts(
+					array(
+						'tone_dependent' => true,
+						'variations'     => array( $buy, $no_swatch ),
+					)
+				)
+			)
+		);
 		$unmanaged = array_merge( $buy, array( 'manages_stock' => false ) );
-		$this->assertContains( 'stock_no_gestionado', PublishRule::evaluate( $this->facts( array( 'tone_dependent' => true, 'variations' => array( $buy, $unmanaged ) ) ) ) );
+		$this->assertContains(
+			'stock_no_gestionado',
+			PublishRule::evaluate(
+				$this->facts(
+					array(
+						'tone_dependent' => true,
+						'variations'     => array( $buy, $unmanaged ),
+					)
+				)
+			)
+		);
 	}
 }

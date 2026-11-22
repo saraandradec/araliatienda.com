@@ -109,6 +109,8 @@ final class Plugin {
 		\Aralia\Orders\PackingSlip::register();
 		\Aralia\Setup\ProvisionalShipping::register();
 		\Aralia\Catalog\PublishRule::register();
+		\Aralia\Catalog\PriceHistory::register();
+		\Aralia\Shipping\CityRateMethod::register();
 		if ( is_admin() ) {
 			\Aralia\Admin\IncompleteCatalog::register();
 			\Aralia\Admin\ImportScreen::register();

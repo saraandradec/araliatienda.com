@@ -27,7 +27,7 @@ Convenciones: `WC` = estructura nativa de WooCommerce; `CPT` = custom post type;
 | Precio, stock | WC nativo (`_price`, `_stock`, gestión de stock **activada siempre**) | precio > 0; stock entero ≥ 0 | P | 8.1 |
 | Foto, foto en uso, swatch real | imagen destacada, galería, meta `_ara_swatch_id` (o swatch por variación) | foto obligatoria; swatch obligatorio si tiene color o tono | P | FR-066 |
 | Registro sanitario | meta `_ara_invima` | texto ≤ 40; se muestra si existe | P | FR-014 |
-| Precio anterior válido | meta `_ara_price_history` (lista de {precio, desde}) | tachado solo si el precio anterior duró ≥ 14 días | P | FR-061 |
+| Precio anterior válido | meta `_ara_price_history` (lista de {price: COP entero, since: `Y-m-d H:i:s` UTC}, ≤ 20; la última entrada es el precio vigente; la escribe `PriceHistory::on_save` al guardar y `ProductMeta::record_price` al importar) | tachado solo si el precio anterior duró ≥ 14 días | P | FR-061 |
 | Fecha de publicación | WC nativo | etiqueta "Nuevo" si < 21 días | P | FR-003 |
 
 **Regla de publicación (FR-066, R-09)**: solo en la **transición a `publish`** se exige foto, swatch donde aplica (cada variación con swatch), stock gestionado y stock > 0 en el producto o en al menos una variación. Un producto ya publicado que se agota **no** se despublica. El panel lista las incompletas (pantalla "Catálogo incompleto").

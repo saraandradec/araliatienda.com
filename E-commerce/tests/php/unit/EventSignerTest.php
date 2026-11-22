@@ -45,7 +45,7 @@ final class EventSignerTest extends TestCase {
 	}
 
 	public function test_changing_amount_changes_the_checksum(): void {
-		$a = EventSigner::sign( $this->event(), 's', 1 );
+		$a  = EventSigner::sign( $this->event(), 's', 1 );
 		$ev = $this->event();
 		$ev['data']['transaction']['amount_in_cents'] = 100;
 		$b = EventSigner::sign( $ev, 's', 1 );
@@ -53,9 +53,9 @@ final class EventSignerTest extends TestCase {
 	}
 
 	public function test_respects_custom_property_order(): void {
-		$ev = $this->event();
+		$ev                            = $this->event();
 		$ev['signature']['properties'] = array( 'transaction.status', 'transaction.id' );
-		$signed = EventSigner::sign( $ev, 's', 5 );
+		$signed                        = EventSigner::sign( $ev, 's', 5 );
 		$this->assertSame( hash( 'sha256', 'APPROVED12345-1' . '5' . 's' ), $signed['signature']['checksum'] );
 	}
 
@@ -74,11 +74,39 @@ final class EventSignerTest extends TestCase {
 	 */
 	public static function provide_bad(): array {
 		return array(
-			'sin secreto'      => array( array( 'data' => array( 'transaction' => array( 'id' => 'a', 'status' => 'b', 'amount_in_cents' => 1 ) ) ), '' ),
-			'sin data'         => array( array( 'event' => 'x' ), 's' ),
-			'falta propiedad'  => array( array( 'data' => array( 'transaction' => array( 'id' => 'a' ) ) ), 's' ),
-			'valor no simple'  => array( array( 'data' => array( 'transaction' => array( 'id' => array( 'x' ), 'status' => 'b', 'amount_in_cents' => 1 ) ) ), 's' ),
-			'props vacías'     => array( array( 'data' => array( 'transaction' => array( 'id' => 'a' ) ), 'signature' => array( 'properties' => array() ) ), 's' ),
+			'sin secreto'     => array(
+				array(
+					'data' => array(
+						'transaction' => array(
+							'id'              => 'a',
+							'status'          => 'b',
+							'amount_in_cents' => 1,
+						),
+					),
+				),
+				'',
+			),
+			'sin data'        => array( array( 'event' => 'x' ), 's' ),
+			'falta propiedad' => array( array( 'data' => array( 'transaction' => array( 'id' => 'a' ) ) ), 's' ),
+			'valor no simple' => array(
+				array(
+					'data' => array(
+						'transaction' => array(
+							'id'              => array( 'x' ),
+							'status'          => 'b',
+							'amount_in_cents' => 1,
+						),
+					),
+				),
+				's',
+			),
+			'props vacías'    => array(
+				array(
+					'data'      => array( 'transaction' => array( 'id' => 'a' ) ),
+					'signature' => array( 'properties' => array() ),
+				),
+				's',
+			),
 		);
 	}
 }

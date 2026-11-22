@@ -86,12 +86,12 @@ final class CryptoTest extends TestCase {
 	public static function provide_bad_keys(): array {
 		$ok = base64_encode( str_repeat( 'k', 32 ) );
 		return array(
-			'corta'         => array( base64_encode( 'corta' ), $ok ),
-			'no base64'     => array( '###', $ok ),
-			'vacía'         => array( '', $ok ),
-			'hmac corta'    => array( $ok, base64_encode( 'corta' ) ),
-			'iguales'       => array( $ok, $ok ),
-			'larga'         => array( base64_encode( str_repeat( 'k', 33 ) ), $ok ),
+			'corta'      => array( base64_encode( 'corta' ), $ok ),
+			'no base64'  => array( '###', $ok ),
+			'vacía'      => array( '', $ok ),
+			'hmac corta' => array( $ok, base64_encode( 'corta' ) ),
+			'iguales'    => array( $ok, $ok ),
+			'larga'      => array( base64_encode( str_repeat( 'k', 33 ) ), $ok ),
 		);
 	}
 
@@ -142,13 +142,13 @@ final class CryptoTest extends TestCase {
 	 */
 	public static function provide_bad_emails(): array {
 		return array(
-			'sin arroba'   => array( 'ana.example.com' ),
-			'dos arrobas'  => array( 'a@b@c.co' ),
-			'sin dominio'  => array( 'ana@' ),
-			'sin punto'    => array( 'ana@localhost' ),
-			'con espacio'  => array( 'a na@example.com' ),
-			'vacío'        => array( '' ),
-			'enorme'       => array( str_repeat( 'a', 250 ) . '@b.co' ),
+			'sin arroba'  => array( 'ana.example.com' ),
+			'dos arrobas' => array( 'a@b@c.co' ),
+			'sin dominio' => array( 'ana@' ),
+			'sin punto'   => array( 'ana@localhost' ),
+			'con espacio' => array( 'a na@example.com' ),
+			'vacío'       => array( '' ),
+			'enorme'      => array( str_repeat( 'a', 250 ) . '@b.co' ),
 		);
 	}
 

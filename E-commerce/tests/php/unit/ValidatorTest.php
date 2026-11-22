@@ -20,13 +20,24 @@ final class ValidatorTest extends TestCase {
 		$base = array_merge(
 			$base,
 			array(
-				'sku' => 'LAB-001', 'nombre' => 'Labial Rosa', 'categoria' => 'Labios', 'subcategoria' => 'Labial', 'marca' => 'Marca A',
-				'depende_tono' => 'no', 'color' => 'rosas', 'look' => 'natural', 'combina_con' => 'AAA-111|BBB-222',
-				'costo' => '8000', 'precio' => '20000', 'stock' => '10', 'foto' => 'a.png', 'swatch' => 's.png',
+				'sku'          => 'LAB-001',
+				'nombre'       => 'Labial Rosa',
+				'categoria'    => 'Labios',
+				'subcategoria' => 'Labial',
+				'marca'        => 'Marca A',
+				'depende_tono' => 'no',
+				'color'        => 'rosas',
+				'look'         => 'natural',
+				'combina_con'  => 'AAA-111|BBB-222',
+				'costo'        => '8000',
+				'precio'       => '20000',
+				'stock'        => '10',
+				'foto'         => 'a.png',
+				'swatch'       => 's.png',
 			),
 			$overrides
 		);
-		$out = fopen( 'php://temp', 'r+' );
+		$out  = fopen( 'php://temp', 'r+' );
 		fputcsv( $out, Validator::COLUMNS, ',', '"', '' );
 		fputcsv( $out, array_values( $base ), ',', '"', '' );
 		foreach ( $extra_rows as $r ) {
@@ -36,7 +47,10 @@ final class ValidatorTest extends TestCase {
 		return (string) stream_get_contents( $out );
 	}
 
-	private const PRICES = array( 'AAA-111' => 1000, 'BBB-222' => 1000 );
+	private const PRICES = array(
+		'AAA-111' => 1000,
+		'BBB-222' => 1000,
+	);
 
 	public function test_a_valid_row_has_no_errors(): void {
 		$r = Validator::validate( $this->csv(), self::PRICES );
@@ -106,8 +120,26 @@ final class ValidatorTest extends TestCase {
 	}
 
 	public function test_a_tone_variation_requires_a_listed_tone_and_subtone(): void {
-		$parent = array( 'sku' => 'CEJ-902', 'categoria' => 'Cejas', 'depende_tono' => 'si', 'precio' => '', 'stock' => '', 'costo' => '' );
-		$kid    = array( 'sku' => 'CEJ-902-MIE', 'parent_sku' => 'CEJ-902', 'categoria' => 'Cejas', 'depende_tono' => 'si', 'tono' => 'Miel', 'subtono' => 'cálido', 'costo' => '1000', 'precio' => '9000', 'stock' => '2', 'swatch' => 's.png' );
+		$parent = array(
+			'sku'          => 'CEJ-902',
+			'categoria'    => 'Cejas',
+			'depende_tono' => 'si',
+			'precio'       => '',
+			'stock'        => '',
+			'costo'        => '',
+		);
+		$kid    = array(
+			'sku'          => 'CEJ-902-MIE',
+			'parent_sku'   => 'CEJ-902',
+			'categoria'    => 'Cejas',
+			'depende_tono' => 'si',
+			'tono'         => 'Miel',
+			'subtono'      => 'cálido',
+			'costo'        => '1000',
+			'precio'       => '9000',
+			'stock'        => '2',
+			'swatch'       => 's.png',
+		);
 		$this->assertSame( array(), Validator::validate( $this->csv( $parent, array( $kid ) ), self::PRICES )['errors'] );
 		$this->assertArrayHasKey( 3, Validator::validate( $this->csv( $parent, array( array_merge( $kid, array( 'tono' => 'Verde' ) ) ) ), self::PRICES )['errors'] );
 		$this->assertArrayHasKey( 3, Validator::validate( $this->csv( $parent, array( array_merge( $kid, array( 'subtono' => 'x' ) ) ) ), self::PRICES )['errors'] );
@@ -121,7 +153,16 @@ final class ValidatorTest extends TestCase {
 	}
 
 	public function test_rows_without_photo_swatch_or_stock_are_incomplete_not_errors(): void {
-		$r = Validator::validate( $this->csv( array( 'foto' => '', 'swatch' => '', 'stock' => '0' ) ), self::PRICES );
+		$r = Validator::validate(
+			$this->csv(
+				array(
+					'foto'   => '',
+					'swatch' => '',
+					'stock'  => '0',
+				)
+			),
+			self::PRICES
+		);
 		$this->assertSame( array(), $r['errors'] );
 		$this->assertEqualsCanonicalizing( array( 'foto', 'swatch', 'sin_stock' ), $r['incomplete'][2] );
 	}
@@ -130,7 +171,14 @@ final class ValidatorTest extends TestCase {
 		$r = Validator::validate( $this->csv( array( 'precio' => '20100' ) ), self::PRICES );
 		$this->assertArrayHasKey( 2, $r['warnings'], 'No es múltiplo de 500' );
 		$r = Validator::validate( $this->csv(), array_merge( self::PRICES, array( 'LAB-001' => 10000 ) ) );
-		$this->assertSame( array( 'sku' => 'LAB-001', 'from' => 10000, 'to' => 20000 ), $r['price_changes'][2] );
+		$this->assertSame(
+			array(
+				'sku'  => 'LAB-001',
+				'from' => 10000,
+				'to'   => 20000,
+			),
+			$r['price_changes'][2]
+		);
 		$r = Validator::validate( $this->csv(), array_merge( self::PRICES, array( 'LAB-001' => 19000 ) ) );
 		$this->assertSame( array(), $r['price_changes'] );
 	}
@@ -152,18 +200,65 @@ final class ValidatorTest extends TestCase {
 
 	public function test_tone_is_forbidden_in_lips_eyes_and_lashes_and_required_by_tone_steps(): void {
 		foreach ( array( 'Labios', 'Ojos', 'Pestañas', 'Brochas', 'Accesorios' ) as $cat ) {
-			$r = Validator::validate( $this->csv( array( 'categoria' => $cat, 'depende_tono' => 'si' ) ), self::PRICES );
+			$r = Validator::validate(
+				$this->csv(
+					array(
+						'categoria'    => $cat,
+						'depende_tono' => 'si',
+					)
+				),
+				self::PRICES
+			);
 			$this->assertArrayHasKey( 2, $r['errors'], "FR-019: $cat" );
 		}
-		$r = Validator::validate( $this->csv( array( 'categoria' => 'Piel', 'depende_tono' => 'no', 'paso_full_face' => 'piel-rubor' ) ), self::PRICES );
+		$r = Validator::validate(
+			$this->csv(
+				array(
+					'categoria'      => 'Piel',
+					'depende_tono'   => 'no',
+					'paso_full_face' => 'piel-rubor',
+				)
+			),
+			self::PRICES
+		);
 		$this->assertArrayHasKey( 2, $r['errors'], 'El rubor exige tono' );
-		$r = Validator::validate( $this->csv( array( 'categoria' => 'Piel', 'depende_tono' => 'no', 'paso_full_face' => 'piel-polvo' ) ), self::PRICES );
+		$r = Validator::validate(
+			$this->csv(
+				array(
+					'categoria'      => 'Piel',
+					'depende_tono'   => 'no',
+					'paso_full_face' => 'piel-polvo',
+				)
+			),
+			self::PRICES
+		);
 		$this->assertSame( array(), $r['errors'] );
 	}
 
 	public function test_variable_parent_row_needs_no_tone_price_stock_or_cost_but_variations_do(): void {
-		$parent = array( 'sku' => 'CEJ-900', 'categoria' => 'Cejas', 'depende_tono' => 'si', 'precio' => '', 'stock' => '', 'costo' => '', 'foto' => 'a.png', 'swatch' => '' );
-		$kid    = array( 'sku' => 'CEJ-900-MIE', 'parent_sku' => 'CEJ-900', 'categoria' => 'Cejas', 'depende_tono' => 'si', 'tono' => 'Miel', 'subtono' => 'cálido', 'swatch' => 's.png', 'foto' => '', 'costo' => '1000', 'precio' => '9000', 'stock' => '2' );
+		$parent = array(
+			'sku'          => 'CEJ-900',
+			'categoria'    => 'Cejas',
+			'depende_tono' => 'si',
+			'precio'       => '',
+			'stock'        => '',
+			'costo'        => '',
+			'foto'         => 'a.png',
+			'swatch'       => '',
+		);
+		$kid    = array(
+			'sku'          => 'CEJ-900-MIE',
+			'parent_sku'   => 'CEJ-900',
+			'categoria'    => 'Cejas',
+			'depende_tono' => 'si',
+			'tono'         => 'Miel',
+			'subtono'      => 'cálido',
+			'swatch'       => 's.png',
+			'foto'         => '',
+			'costo'        => '1000',
+			'precio'       => '9000',
+			'stock'        => '2',
+		);
 		$r      = Validator::validate( $this->csv( $parent, array( $kid ) ), self::PRICES );
 		$this->assertSame( array(), $r['errors'], (string) json_encode( $r['errors'] ) );
 		$this->assertArrayNotHasKey( 2, $r['incomplete'], 'El padre no se marca incompleto por stock o swatch' );
@@ -174,7 +269,18 @@ final class ValidatorTest extends TestCase {
 	}
 
 	public function test_variation_rules_parent_must_be_in_the_csv_and_variable(): void {
-		$kid = array( 'sku' => 'CEJ-901-MIE', 'parent_sku' => 'LAB-001', 'categoria' => 'Cejas', 'depende_tono' => 'si', 'tono' => 'Miel', 'subtono' => 'cálido', 'swatch' => 's.png', 'costo' => '1000', 'precio' => '9000', 'stock' => '2' );
+		$kid = array(
+			'sku'          => 'CEJ-901-MIE',
+			'parent_sku'   => 'LAB-001',
+			'categoria'    => 'Cejas',
+			'depende_tono' => 'si',
+			'tono'         => 'Miel',
+			'subtono'      => 'cálido',
+			'swatch'       => 's.png',
+			'costo'        => '1000',
+			'precio'       => '9000',
+			'stock'        => '2',
+		);
 		$this->assertArrayHasKey( 3, Validator::validate( $this->csv( array(), array( $kid ) ), self::PRICES )['errors'], 'El padre es simple' );
 		$orphan = array_merge( $kid, array( 'parent_sku' => 'AAA-111' ) );
 		$this->assertArrayHasKey( 3, Validator::validate( $this->csv( array(), array( $orphan ) ), self::PRICES )['errors'], 'El padre solo existe en el catálogo: debe venir en el CSV' );

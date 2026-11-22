@@ -27,7 +27,13 @@ final class ClientIpTest extends TestCase {
 	}
 
 	public function test_without_trusted_proxies_only_remote_addr_counts_whatever_the_headers_say(): void {
-		$server = $this->server( '203.0.113.9', array( 'HTTP_X_FORWARDED_FOR' => '198.51.100.7', 'HTTP_X_REAL_IP' => '198.51.100.8' ) );
+		$server = $this->server(
+			'203.0.113.9',
+			array(
+				'HTTP_X_FORWARDED_FOR' => '198.51.100.7',
+				'HTTP_X_REAL_IP'       => '198.51.100.8',
+			)
+		);
 		$this->assertSame( '203.0.113.9', ClientIp::get( $server, array() ) );
 	}
 
@@ -97,20 +103,20 @@ final class ClientIpTest extends TestCase {
 	 */
 	public static function provide_cidr(): array {
 		return array(
-			'exacta'              => array( '192.0.2.10', '192.0.2.10', true ),
-			'otra exacta'         => array( '192.0.2.11', '192.0.2.10', false ),
-			'/24 dentro'          => array( '192.0.2.200', '192.0.2.0/24', true ),
-			'/24 fuera'           => array( '192.0.3.1', '192.0.2.0/24', false ),
-			'/25 borde dentro'    => array( '192.0.2.127', '192.0.2.0/25', true ),
-			'/25 borde fuera'     => array( '192.0.2.128', '192.0.2.0/25', false ),
-			'/0 todo'             => array( '8.8.8.8', '0.0.0.0/0', true ),
-			'/32'                 => array( '192.0.2.10', '192.0.2.10/32', true ),
-			'v6 /48 dentro'       => array( '2001:db8:1:5::9', '2001:db8:1::/48', true ),
-			'v6 /48 fuera'        => array( '2001:db8:2::9', '2001:db8:1::/48', false ),
-			'familias distintas'  => array( '192.0.2.10', '2001:db8::/32', false ),
-			'máscara inválida'    => array( '192.0.2.10', '192.0.2.0/abc', false ),
-			'máscara enorme'      => array( '192.0.2.10', '192.0.2.0/99', false ),
-			'entrada inválida'    => array( '192.0.2.10', 'basura', false ),
+			'exacta'             => array( '192.0.2.10', '192.0.2.10', true ),
+			'otra exacta'        => array( '192.0.2.11', '192.0.2.10', false ),
+			'/24 dentro'         => array( '192.0.2.200', '192.0.2.0/24', true ),
+			'/24 fuera'          => array( '192.0.3.1', '192.0.2.0/24', false ),
+			'/25 borde dentro'   => array( '192.0.2.127', '192.0.2.0/25', true ),
+			'/25 borde fuera'    => array( '192.0.2.128', '192.0.2.0/25', false ),
+			'/0 todo'            => array( '8.8.8.8', '0.0.0.0/0', true ),
+			'/32'                => array( '192.0.2.10', '192.0.2.10/32', true ),
+			'v6 /48 dentro'      => array( '2001:db8:1:5::9', '2001:db8:1::/48', true ),
+			'v6 /48 fuera'       => array( '2001:db8:2::9', '2001:db8:1::/48', false ),
+			'familias distintas' => array( '192.0.2.10', '2001:db8::/32', false ),
+			'máscara inválida'   => array( '192.0.2.10', '192.0.2.0/abc', false ),
+			'máscara enorme'     => array( '192.0.2.10', '192.0.2.0/99', false ),
+			'entrada inválida'   => array( '192.0.2.10', 'basura', false ),
 		);
 	}
 
