@@ -111,6 +111,7 @@ final class Plugin {
 		\Aralia\Catalog\PublishRule::register();
 		\Aralia\Catalog\PriceHistory::register();
 		\Aralia\Shipping\CityRateMethod::register();
+		\Aralia\Tone\CartGuard::register();
 		if ( is_admin() ) {
 			\Aralia\Admin\IncompleteCatalog::register();
 			\Aralia\Admin\ImportScreen::register();

@@ -281,7 +281,7 @@ description: "Tareas de implementación — Aralía Beauty Store P0"
 
 ### Implementation
 
-- [ ] T079 [US1] Implementar el selector de tono, `localStorage` (`aralia_tone`) y el rechazo en el servidor de una pieza variable sin variación en `core/src/Tone/` y `core/blocks/tone-selector/`
+- [ ] T079 **PARCIAL** (hecho el rechazo en el SERVIDOR: `Tone/ToneRules` + `Tone/CartGuard` rechazan una pieza «Depende del tono» sin una variación con un tono válido de `pa_tono`, en el carrito clásico, en la Store API y al revisar el carrito y el checkout; las piezas que no dependen del tono nunca se bloquean; no vale la variación de otra pieza; faltan el bloque `tone-selector` con `localStorage` (`aralia_tone`) y el texto «Tu tono: <familia>» de FR-020, que van con la ficha de producto T085, y la prueba E2E T076) [US1] Implementar el selector de tono, `localStorage` (`aralia_tone`) y el rechazo en el servidor de una pieza variable sin variación en `core/src/Tone/` y `core/blocks/tone-selector/`
 - [ ] T080 **PARCIAL** (hecho `Catalog/RecommendedOrder` puro: `sort` estable por afinidad de tono y look → disponible → ventas, y `tone_param` que solo acepta familias conocidas; falta cablearlo a la consulta del listado con `?tono=` y el look guardado: T084) [US1] Implementar el orden recomendado (afinidad de tono y look → disponible → `total_sales`; variante `?tono=`) en `core/src/Catalog/RecommendedOrder.php`
 - [X] T081 [P] [US1] Implementar el precio tachado con historial de 14 días o más (RN-05) en `core/src/Catalog/PriceHistory.php`
 - [ ] T082 [P] [US1] Implementar `GET /aralia/v1/availability` (cacheable 60 s, purga por etiqueta) y la hidratación en el navegador en `core/src/Rest/Availability.php` y `theme/assets/js/availability.js`
