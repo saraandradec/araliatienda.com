@@ -27,9 +27,10 @@ final class DoubleCharge {
 	 *
 	 * @param \WC_Order $order Pedido recargado, bajo el candado de quien llama.
 	 * @param string    $tx_id Transacción cobrada de más.
+	 * @param string    $note  Nota del pedido (por defecto, la de un pedido ya pagado).
 	 * @return bool ¿Era nueva (se registró y se alertó)?
 	 */
-	public static function record( \WC_Order $order, string $tx_id ): bool {
+	public static function record( \WC_Order $order, string $tx_id, string $note = '' ): bool {
 		$tx_id = self::clean( $tx_id );
 		if ( '' === $tx_id ) {
 			return false;
@@ -43,7 +44,7 @@ final class DoubleCharge {
 			);
 			$entries   = self::trim( $entries );
 			$order->update_meta_data( self::META, $entries );
-			$order->add_order_note( 'Posible doble cobro: la transacción ' . $tx_id . ' fue aprobada además del pago que ya tiene el pedido. Revisar en Wompi y seguir el runbook duplicate-charge.' );
+			$order->add_order_note( '' !== $note ? $note : 'Posible doble cobro: la transacción ' . $tx_id . ' fue aprobada además del pago que ya tiene el pedido. Revisar en Wompi y seguir el runbook duplicate-charge.' );
 			$order->save();
 		}
 		foreach ( $entries as $i => $entry ) {

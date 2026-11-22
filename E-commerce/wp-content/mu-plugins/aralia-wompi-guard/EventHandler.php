@@ -500,19 +500,21 @@ final class EventHandler {
 			}
 			if ( 'cancelled' === $stored ) {
 				$this->note_transaction( $order, $reference, $tx_id, $status );
-				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) && (string) $order->get_meta( '_ara_late_after_reorder', true ) !== \Aralia\Orders\DoubleCharge::clean( $tx_id ) ) {
+				$known = \Aralia\Orders\LateHold::knows( $order, $tx_id ); // Ya retenida o descartada por Sara: sin alertas repetidas.
+				if ( ! $known && '' !== (string) $order->get_meta( '_ara_order_again_at', true ) && (string) $order->get_meta( '_ara_late_after_reorder', true ) !== \Aralia\Orders\DoubleCharge::clean( $tx_id ) ) {
 					$order->add_order_note( 'Pago tardío (transacción ' . substr( $tx_id, 0, 64 ) . ') en un pedido al que la clienta ya había vuelto con «Volver a mi carrito»: puede haber dos pedidos pagados. Ver runbook duplicate-charge.' );
 					$order->update_meta_data( '_ara_late_after_reorder', \Aralia\Orders\DoubleCharge::clean( $tx_id ) );
 					do_action( 'aralia_alert', 'late_after_reorder', 'pedido ' . $order->get_id() ); // La clienta ya volvió a su carrito: puede haber DOS pedidos pagados.
 				}
 				$created = $order->get_date_created() ? $order->get_date_created()->getTimestamp() : time();
-				if ( time() - $created > DAY_IN_SECONDS ) {
+				if ( ! $known && time() - $created > DAY_IN_SECONDS ) {
 					do_action( 'aralia_alert', 'late_payment', 'pedido ' . $order->get_id() );
 				}
 				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) ) {
 					// M4: la clienta ya volvió a su carrito (puede haber un segundo pedido): el pago es real pero NO se revive el pedido; se retiene y
 					// Sara decide (`wp aralia late-hold release|dismiss`). Sin cambio de estado, de stock ni de correos.
-					return 'dismissed' === \Aralia\Orders\LateHold::hold( $order, $tx_id ) ? 'late_dismissed' : 'late_held';
+					$held = \Aralia\Orders\LateHold::hold( $order, $tx_id );
+					return 'invalid' === $held ? 'apply_failed' : ( 'dismissed' === $held ? 'late_dismissed' : 'late_held' );
 				}
 				StateMachine::run_as(
 					StateMachine::PAYMENT,
@@ -608,6 +610,11 @@ final class EventHandler {
 			return 'blocked_void';
 		}
 
+		if ( 'VOIDED' === $status && 'cancelled' === $stored && \Aralia\Orders\LateHold::confirm_refund( $order, $tx_id ) ) {
+			// Sara había descartado este pago y lo devolvió en Wompi: el reembolso anotado como pendiente queda confirmado.
+			$this->note_transaction( $order, $reference, $tx_id, $status );
+			return 'late_refund_confirmed';
+		}
 		if ( 'VOIDED' === $status && 'cancelled' === $stored && \Aralia\Orders\LateHold::void_in( $order, $tx_id ) ) {
 			// Sara devolvió en Wompi un pago retenido sin ejecutar `late-hold dismiss`: sale de la retención (no se puede liberar un pago anulado).
 			$this->note_transaction( $order, $reference, $tx_id, $status );

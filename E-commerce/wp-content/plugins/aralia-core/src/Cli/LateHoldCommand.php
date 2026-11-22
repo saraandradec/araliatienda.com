@@ -32,6 +32,8 @@ class LateHoldCommand {
 		$orders = wc_get_orders(
 			array(
 				'limit'        => 101,
+				'orderby'      => 'date',
+				'order'        => 'ASC', // Las más antiguas primero: son las que llevan más tiempo esperando.
 				'status'       => 'any',
 				'meta_key'     => LateHold::META, // phpcs:ignore WordPress.DB.SlowDBQuery
 				'meta_compare' => 'EXISTS',
@@ -112,11 +114,12 @@ class LateHoldCommand {
 	 * @return void
 	 */
 	public function dismiss( $args, $assoc_args ): void {
-		$state = LateHold::dismiss( absint( $args[0] ?? 0 ), (string) ( $assoc_args['reason'] ?? '' ) );
+		$reason = isset( $assoc_args['reason'] ) && is_string( $assoc_args['reason'] ) ? $assoc_args['reason'] : '';
+		$state  = LateHold::dismiss( absint( $args[0] ?? 0 ), $reason );
 		if ( 'dismissed' === $state ) {
 			\WP_CLI::success( 'Pago descartado. Recuerda reembolsarlo en el panel de Wompi.' );
 			return;
 		}
-		\WP_CLI::error( 'No se pudo descartar: ' . $state . ( 'reason_required' === $state ? ' — indica --reason=...' : '.' ) );
+		\WP_CLI::error( 'No se pudo descartar: ' . $state . ( 'reason_required' === $state ? ' — indica --reason="..." (mínimo 5 caracteres)' : '.' ) );
 	}
 }

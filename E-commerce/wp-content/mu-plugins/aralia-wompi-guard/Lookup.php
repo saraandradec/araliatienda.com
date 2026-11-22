@@ -27,12 +27,11 @@ final class Lookup {
 	 */
 	public static function register(): void {
 		add_filter( 'aralia_wompi_lookup', array( self::class, 'for_order' ), 10, 2 );
-		add_filter( 'aralia_wompi_transaction', array( self::class, 'transaction' ), 10, 2 ); // Lo usa `LateHold::release` (core no conoce el cliente de Wompi).
 		add_filter( 'aralia_verify_payment_hint', array( self::class, 'verify_hint' ), 10, 4 );
 	}
 
 	/**
-	 * Consulta una transacción a la API (TLS verificado, llave según T-API-AUTH).
+	 * Consulta una transacción a la API (TLS verificado, llave según T-API-AUTH). La llama directamente `LateHold::release` (no es un filtro).
 	 *
 	 * @param mixed $current Valor previo del filtro.
 	 * @param mixed $tx_id   Id de la transacción.

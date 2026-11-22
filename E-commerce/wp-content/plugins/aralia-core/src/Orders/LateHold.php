@@ -47,20 +47,34 @@ final class LateHold {
 		}
 		$entries = self::entries( $order );
 		if ( self::has( $entries, $tx_id ) ) {
+			// Reintento: si falló la alerta o el proceso cayó entre guardar y registrar el cobro de más, se completa (`record` es idempotente).
+			if ( $entries[0]['tx_id'] !== $tx_id ) {
+				DoubleCharge::record( $order, $tx_id, self::second_note( $tx_id ) );
+			}
 			return 'known';
 		}
 		$second    = array() !== $entries;
 		$entries[] = array(
 			'tx_id' => $tx_id,
 			'at'    => gmdate( 'c' ),
-		);
-		$order->update_meta_data( self::META, array_slice( $entries, -self::MAX ) );
+		); // Sin tope: cada una exige un pago real aprobado y verificado; no se descarta ninguna en silencio.
+		$order->update_meta_data( self::META, $entries );
 		$order->add_order_note( 'Pago tardío RETENIDO (transacción ' . $tx_id . '): la clienta ya había vuelto a su carrito. El pedido sigue cancelado hasta que se decida con `wp aralia late-hold release|dismiss` (runbook duplicate-charge).' );
 		$order->save();
 		if ( $second ) {
-			DoubleCharge::record( $order, $tx_id ); // Otro cobro aprobado sobre el mismo pedido: constancia y alerta `duplicate_charge`.
+			DoubleCharge::record( $order, $tx_id, self::second_note( $tx_id ) ); // Otro cobro aprobado sobre el mismo pedido: constancia y alerta `duplicate_charge`.
 		}
 		return 'held';
+	}
+
+	/**
+	 * Nota de un segundo pago retenido (el pedido sigue cancelado: no hay «pago que ya tiene el pedido»).
+	 *
+	 * @param string $tx_id Transacción.
+	 * @return string
+	 */
+	private static function second_note( string $tx_id ): string {
+		return 'Posible doble cobro: la transacción ' . $tx_id . ' es OTRO pago aprobado retenido en este pedido cancelado. Decidir con `wp aralia late-hold` y devolver en Wompi el que sobre (runbook duplicate-charge).';
 	}
 
 	/**
@@ -130,6 +144,9 @@ final class LateHold {
 			return false;
 		}
 		self::store( $order, array_values( array_filter( $entries, static fn( $e ) => $e['tx_id'] !== $tx_id ) ), array( $tx_id ) );
+		if ( DoubleCharge::is_extra( $order, $tx_id ) ) {
+			DoubleCharge::resolve_in( $order, $tx_id, 'Anulada en Wompi (estaba retenida)' );
+		}
 		$order->add_order_note( 'Pago tardío retenido ANULADO en Wompi (transacción ' . $tx_id . '): sale de la retención.' );
 		$order->save();
 		return true;
@@ -147,15 +164,20 @@ final class LateHold {
 			return 'not_held';
 		}
 		// La API se consulta ANTES del candado (como el guard): ninguna llamada de red con el pedido bloqueado.
-		$approved = array();
-		$expect   = (int) round( (float) $order->get_total() * 100 );
+		$approved     = array();
+		$not_approved = array();
+		$expect       = (int) round( (float) $order->get_total() * 100 );
 		foreach ( self::entries( $order ) as $entry ) {
-			$api = apply_filters( 'aralia_wompi_transaction', null, $entry['tx_id'] );
+			$api = self::lookup( $entry['tx_id'] );
 			if ( ! is_array( $api ) ) {
 				return 'unverified'; // Sin poder verificar no se libera nada a ciegas.
 			}
-			if ( 'APPROVED' === ( $api['status'] ?? '' ) && ( $api['amount_in_cents'] ?? 0 ) === $expect && 'COP' === ( $api['currency'] ?? '' ) && 0 === strpos( (string) ( $api['reference'] ?? '' ), $order_id . '-' ) ) {
+			$ok = 'APPROVED' === ( $api['status'] ?? '' ) && ( $api['amount_in_cents'] ?? 0 ) === $expect && $order->get_currency() === ( $api['currency'] ?? '' ) && 'COP' === ( $api['currency'] ?? '' )
+				&& ( $api['id'] ?? '' ) === $entry['tx_id'] && 1 === preg_match( '/^' . $order_id . '-\d{1,3}$/', (string) ( $api['reference'] ?? '' ) );
+			if ( $ok ) {
 				$approved[] = $entry['tx_id'];
+			} else {
+				$not_approved[] = $entry['tx_id'];
 			}
 		}
 		if ( array() === $approved ) {
@@ -164,7 +186,7 @@ final class LateHold {
 		$result = 'busy';
 		$ran    = OrderLock::run(
 			$order_id,
-			static function () use ( $order_id, $approved, &$result ): void {
+			static function () use ( $order_id, $approved, $not_approved, &$result ): void {
 				$fresh   = OrderStore::fresh( $order_id );
 				$entries = $fresh instanceof \WC_Order ? self::entries( $fresh ) : array();
 				$payer   = '';
@@ -197,13 +219,28 @@ final class LateHold {
 					$result = 'blocked';
 					return;
 				}
-				// Las demás retenidas (aprobadas) son cobros de más; las que ya no están aprobadas quedan descartadas.
+				// El pagador no es un cobro de más (aunque `hold()` lo hubiera registrado como segunda retenida). Las demás: si siguen aprobadas, son cobros
+				// de más que Sara devuelve; si ya no lo están (anuladas o rechazadas) o llegaron después de la verificación (sin verificar), se descartan
+				// o se registran como cobro de más para que nada quede sin constancia.
+				if ( DoubleCharge::is_extra( $fresh, $payer ) ) {
+					DoubleCharge::resolve_in( $fresh, $payer, 'Liberada como el pago del pedido (late-hold release)' );
+				}
+				$to_dismiss = array( $payer );
 				foreach ( $entries as $entry ) {
-					if ( $entry['tx_id'] !== $payer && in_array( $entry['tx_id'], $approved, true ) ) {
-						DoubleCharge::record( $fresh, $entry['tx_id'] );
+					$tx = $entry['tx_id'];
+					if ( $tx === $payer ) {
+						continue;
+					}
+					if ( in_array( $tx, $not_approved, true ) ) {
+						$to_dismiss[] = $tx;
+						if ( DoubleCharge::is_extra( $fresh, $tx ) ) {
+							DoubleCharge::resolve_in( $fresh, $tx, 'Ya no figura aprobada en Wompi (late-hold release)' );
+						}
+					} else {
+						DoubleCharge::record( $fresh, $tx, self::second_note( $tx ) );
 					}
 				}
-				$fresh->delete_meta_data( self::META );
+				self::store( $fresh, array(), $to_dismiss );
 				$fresh->add_order_note( 'Pago tardío retenido LIBERADO: el pedido vale con la transacción ' . $payer . '.' );
 				$fresh->save();
 				$result = $final;
@@ -222,8 +259,11 @@ final class LateHold {
 	 */
 	public static function dismiss( int $order_id, string $reason ): string {
 		$reason = mb_substr( trim( wp_strip_all_tags( $reason ) ), 0, 200 );
-		if ( '' === $reason ) {
+		if ( mb_strlen( $reason ) < 5 ) {
 			return 'reason_required';
+		}
+		if ( $order_id <= 0 ) {
+			return 'not_held';
 		}
 		$result = 'busy';
 		$ran    = OrderLock::run(
@@ -245,16 +285,57 @@ final class LateHold {
 						'motivo'    => $reason,
 						'ref_wompi' => $entry['tx_id'],
 						'usuario'   => 'cli',
+						'pendiente' => true, // Es la decisión de Sara: pasa a confirmado cuando llega el VOIDED de Wompi (`confirm_refund`).
 					);
+					if ( DoubleCharge::is_extra( $order, $entry['tx_id'] ) ) {
+						DoubleCharge::resolve_in( $order, $entry['tx_id'], 'Descartada (late-hold dismiss): se devuelve en Wompi' );
+					}
 				}
 				$order->update_meta_data( '_ara_refund_log', $log );
 				self::store( $order, array(), array_column( $entries, 'tx_id' ) );
-				$order->add_order_note( 'Pago tardío retenido DESCARTADO (a reembolsar en Wompi): ' . implode( ', ', array_column( $entries, 'tx_id' ) ) . '.' );
+				$order->add_order_note( 'Pago tardío retenido DESCARTADO (a reembolsar en Wompi; queda PENDIENTE hasta que llegue el aviso de anulación): ' . implode( ', ', array_column( $entries, 'tx_id' ) ) . '.' );
 				$order->save();
 				$result = 'dismissed';
 			}
 		);
 		return $ran['ok'] ? $result : 'busy';
+	}
+
+	/**
+	 * Llegó el VOIDED de una transacción que Sara descartó: el reembolso anotado como pendiente pasa a confirmado. El que llama tiene el candado.
+	 *
+	 * @param \WC_Order $order Pedido recargado, bajo el candado de quien llama.
+	 * @param string    $tx_id Transacción anulada.
+	 * @return bool ¿Había un reembolso pendiente de esa transacción?
+	 */
+	public static function confirm_refund( \WC_Order $order, string $tx_id ): bool {
+		$tx_id = DoubleCharge::clean( $tx_id );
+		$log   = $order->get_meta( '_ara_refund_log', true );
+		$log   = is_array( $log ) ? $log : array();
+		$hit   = false;
+		foreach ( $log as $i => $row ) {
+			if ( is_array( $row ) && ! empty( $row['pendiente'] ) && ( $row['ref_wompi'] ?? '' ) === $tx_id ) {
+				$log[ $i ]['pendiente']  = false;
+				$log[ $i ]['confirmado'] = gmdate( 'c' );
+				$hit                     = true;
+			}
+		}
+		if ( $hit ) {
+			$order->update_meta_data( '_ara_refund_log', $log );
+			$order->add_order_note( 'Reembolso del pago descartado CONFIRMADO por Wompi (transacción ' . $tx_id . ').' );
+			$order->save();
+		}
+		return $hit;
+	}
+
+	/**
+	 * Consulta una transacción al cliente de Wompi del guard (llamada directa: no se deja a un filtro que otro plugin pueda suplantar).
+	 *
+	 * @param string $tx_id Transacción.
+	 * @return array<string,mixed>|null Null si el guard no está o la API no respondió.
+	 */
+	private static function lookup( string $tx_id ): ?array {
+		return is_callable( array( '\\Aralia\\Guard\\Lookup', 'transaction' ) ) ? \Aralia\Guard\Lookup::transaction( null, $tx_id ) : null;
 	}
 
 	/**
@@ -272,6 +353,9 @@ final class LateHold {
 			$order->update_meta_data( self::META, $entries );
 		}
 		$all = array_values( array_unique( array_merge( self::dismissed( $order ), $dismissed ) ) );
+		if ( count( $all ) > self::MAX ) {
+			error_log( '[aralia] late-hold: se superó el tope de transacciones descartadas del pedido ' . $order->get_id() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		}
 		$order->update_meta_data( self::DISMISSED, array_slice( $all, -self::MAX ) );
 	}
 
