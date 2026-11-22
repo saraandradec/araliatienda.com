@@ -82,7 +82,7 @@ final class OrderStatus {
 	}
 
 	/**
-	 * Estado público: pending | paid | declined_retry | expired | nostock.
+	 * Estado público: pending | paid | declined_retry | expired | nostock | payment_review.
 	 *
 	 * @param \WC_Order $order Pedido.
 	 * @return string
@@ -90,7 +90,7 @@ final class OrderStatus {
 	public static function status_for( \WC_Order $order ): string {
 		$status = \Aralia\Orders\StateMachine::stored_status( $order->get_id() ); // Sin caché.
 		if ( 'cancelled' === $status ) {
-			return 'expired';
+			return \Aralia\Orders\LateHold::is_held( $order ) ? 'payment_review' : 'expired'; // Pagó tarde y Sara lo está revisando: no es «reserva vencida».
 		}
 		if ( 'ara-nostock' === $status ) {
 			return 'nostock';

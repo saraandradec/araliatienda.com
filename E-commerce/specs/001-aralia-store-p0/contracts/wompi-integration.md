@@ -94,7 +94,10 @@ Conciliación cada 5 min (`guard/Reconciler.php`): pending y cancelled con inten
 | T-EVT-REGRESSION | DECLINED después de APPROVED | Bloqueado; alerta |
 | T-EVT-API-DOWN | API de Wompi caída durante el evento | `deferred`; la conciliación lo resuelve |
 | T-EVT-LATE-NOSTOCK | APPROVED tras `cancelled` sin stock | `ara-nostock`; descuento parcial; correo; alerta |
-| T-EVT-LATE-STOCK | APPROVED tras `cancelled` con stock | `processing` |
+| T-EVT-LATE-STOCK | APPROVED tras `cancelled` con stock (sin `_ara_order_again_at`) | `processing` |
+| T-EVT-LATE-HELD | APPROVED tras `cancelled` en un pedido con `_ara_order_again_at` (la clienta ya volvió al carrito) | `late_held`: sigue `cancelled`, sin stock ni correo; alerta `late_after_reorder`; estado público `payment_review`. Un reenvío o la conciliación no lo cambia |
+| T-LATE-HOLD-RELEASE | `wp aralia late-hold release` | Consulta a Wompi (APPROVED, monto, COP, prefijo de referencia); `processing`/`ara-nostock`; las demás retenidas aprobadas quedan como cobros de más. Con VOIDED → `not_approved`; sin respuesta → `unverified` |
+| T-LATE-HOLD-DISMISS | `wp aralia late-hold dismiss --reason` | Constancia en `_ara_refund_log`; la transacción no se vuelve a retener; un VOIDED de una retenida la saca sola (`late_hold_voided`) |
 | T-HOLD-TIMING | Pedido sin pago, modificado a los 20 min | `cancelled` entre 30 y 35 min desde la creación |
 | T-HOLD-PENDING | PSE pendiente al vencer | Extensión de 15 min; cancelación a las 2 h si sigue pendiente |
 | T-RECONCILE | Endpoint caído durante la aprobación | `processing` en ≤ 10 min por conciliación |

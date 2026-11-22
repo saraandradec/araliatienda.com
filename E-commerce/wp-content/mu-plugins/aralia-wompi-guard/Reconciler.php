@@ -350,6 +350,10 @@ final class Reconciler {
 				continue;
 			}
 			if ( 'APPROVED' === $tx['status'] && ! $within ) {
+				$held = wc_get_order( $order_id );
+				if ( $held instanceof \WC_Order && \Aralia\Orders\LateHold::knows( $held, (string) $tx['id'] ) ) {
+					continue; // Ya está en manos de Sara (retenido o descartado): sin alerta de pago viejo.
+				}
 				// Aprobado de más de 24 h: no se aplica solo; alerta una vez por pedido para que Sara lo resuelva.
 				self::alert_old_payment( $order_id );
 				$done[] = 'old_alerted';
@@ -437,8 +441,9 @@ final class Reconciler {
 				if ( ! $same ) {
 					return false;
 				}
-				// Un APPROVED anotado solo está resuelto si el pedido ya está pagado con esa transacción (si no, el proceso cayó a medias).
-				return 'APPROVED' !== $status || ( in_array( StateMachine::stored_status( $order->get_id() ), Statuses::PAID, true ) && $order->get_transaction_id() === $tx_id );
+				// Un APPROVED anotado solo está resuelto si el pedido ya está pagado con esa transacción (si no, el proceso cayó a medias), o si Sara
+				// ya lo tiene retenido o descartado (`LateHold`).
+				return 'APPROVED' !== $status || \Aralia\Orders\LateHold::knows( $order, $tx_id ) || ( in_array( StateMachine::stored_status( $order->get_id() ), Statuses::PAID, true ) && $order->get_transaction_id() === $tx_id );
 			}
 		}
 		return false;

@@ -31,18 +31,25 @@ class LateHoldCommand {
 		unset( $args, $assoc_args );
 		$orders = wc_get_orders(
 			array(
-				'limit'        => 100,
-				'status'       => array( 'cancelled' ),
+				'limit'        => 101,
+				'status'       => 'any',
 				'meta_key'     => LateHold::META, // phpcs:ignore WordPress.DB.SlowDBQuery
 				'meta_compare' => 'EXISTS',
 			)
 		);
-		$rows   = array();
+		if ( count( $orders ) > 100 ) {
+			\WP_CLI::warning( 'Hay más de 100 pedidos con un pago retenido: se muestran 100.' );
+			$orders = array_slice( $orders, 0, 100 );
+		}
+		$rows = array();
 		foreach ( $orders as $order ) {
-			$entry = $order instanceof \WC_Order ? LateHold::entry( $order ) : null;
-			if ( null !== $entry ) {
+			if ( ! $order instanceof \WC_Order ) {
+				continue;
+			}
+			foreach ( LateHold::entries( $order ) as $entry ) {
 				$rows[] = array(
 					'pedido'      => $order->get_id(),
+					'estado'      => $order->get_status(),
 					'transaccion' => $entry['tx_id'],
 					'desde'       => $entry['at'],
 				);
@@ -52,7 +59,7 @@ class LateHoldCommand {
 			\WP_CLI::success( 'No hay pagos tardíos retenidos.' );
 			return;
 		}
-		\WP_CLI\Utils\format_items( 'table', $rows, array( 'pedido', 'transaccion', 'desde' ) );
+		\WP_CLI\Utils\format_items( 'table', $rows, array( 'pedido', 'estado', 'transaccion', 'desde' ) );
 	}
 
 	/**
@@ -78,7 +85,11 @@ class LateHoldCommand {
 			\WP_CLI::success( 'Pedido liberado: ' . $state . '.' );
 			return;
 		}
-		\WP_CLI::error( 'No se pudo liberar: ' . $state . '.' );
+		$hints = array(
+			'unverified'   => 'Wompi no respondió: no se libera a ciegas. Inténtalo de nuevo.',
+			'not_approved' => 'Ninguna transacción sigue APROBADA en Wompi: usa `late-hold dismiss`.',
+		);
+		\WP_CLI::error( 'No se pudo liberar: ' . $state . ( isset( $hints[ $state ] ) ? ' — ' . $hints[ $state ] : '.' ) );
 	}
 
 	/**
@@ -106,6 +117,6 @@ class LateHoldCommand {
 			\WP_CLI::success( 'Pago descartado. Recuerda reembolsarlo en el panel de Wompi.' );
 			return;
 		}
-		\WP_CLI::error( 'No se pudo descartar: ' . $state . '.' );
+		\WP_CLI::error( 'No se pudo descartar: ' . $state . ( 'reason_required' === $state ? ' — indica --reason=...' : '.' ) );
 	}
 }

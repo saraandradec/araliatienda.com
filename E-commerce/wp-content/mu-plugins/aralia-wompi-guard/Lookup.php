@@ -27,7 +27,20 @@ final class Lookup {
 	 */
 	public static function register(): void {
 		add_filter( 'aralia_wompi_lookup', array( self::class, 'for_order' ), 10, 2 );
+		add_filter( 'aralia_wompi_transaction', array( self::class, 'transaction' ), 10, 2 ); // Lo usa `LateHold::release` (core no conoce el cliente de Wompi).
 		add_filter( 'aralia_verify_payment_hint', array( self::class, 'verify_hint' ), 10, 4 );
+	}
+
+	/**
+	 * Consulta una transacción a la API (TLS verificado, llave según T-API-AUTH).
+	 *
+	 * @param mixed $current Valor previo del filtro.
+	 * @param mixed $tx_id   Id de la transacción.
+	 * @return array<string,mixed>|null Respuesta normalizada de `WompiClient::transaction()` o null si no se pudo verificar.
+	 */
+	public static function transaction( $current, $tx_id = '' ): ?array {
+		unset( $current );
+		return is_string( $tx_id ) && '' !== $tx_id ? ( new WompiClient() )->transaction( $tx_id ) : null;
 	}
 
 	/**

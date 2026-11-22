@@ -22,7 +22,7 @@ defined( 'ABSPATH' ) || exit;
  *   porque puede haber un pago en curso. Entonces se cancela primero (la reserva de stock se restaura por la máquina de estados).
  * - `cancelled`: se permite (es el caso normal de un checkout abandonado o vencido), salvo con un pago que puede llegar (PENDING, APPROVED, un id sin
  *   estado final o pistas). Con un widget abierto hace poco se avisa (`payment_may_arrive`) y se anota `_ara_order_again_at`: si el pago llega
- *   tarde, el guard alerta `late_after_reorder` (puede haber DOS pedidos pagados).
+ *   tarde, el guard NO revive el pedido: lo retiene (`LateHold`) y alerta `late_after_reorder` (puede haber DOS pedidos pagados).
  * Después se reconstruye el carrito con precios y stock ACTUALES (se REEMPLAZA el contenido del carrito por el del pedido).
  */
 final class OrderAgain {

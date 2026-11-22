@@ -512,8 +512,7 @@ final class EventHandler {
 				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) ) {
 					// M4: la clienta ya volvió a su carrito (puede haber un segundo pedido): el pago es real pero NO se revive el pedido; se retiene y
 					// Sara decide (`wp aralia late-hold release|dismiss`). Sin cambio de estado, de stock ni de correos.
-					\Aralia\Orders\LateHold::hold( $order, $tx_id );
-					return 'late_held';
+					return 'dismissed' === \Aralia\Orders\LateHold::hold( $order, $tx_id ) ? 'late_dismissed' : 'late_held';
 				}
 				StateMachine::run_as(
 					StateMachine::PAYMENT,
@@ -607,6 +606,13 @@ final class EventHandler {
 			do_action( 'aralia_blocked_transition', $order->get_id(), $stored, 'refunded' );
 			do_action( 'aralia_alert', 'payment_voided', 'pedido ' . $order->get_id() . ' ' . $stored );
 			return 'blocked_void';
+		}
+
+		if ( 'VOIDED' === $status && 'cancelled' === $stored && \Aralia\Orders\LateHold::void_in( $order, $tx_id ) ) {
+			// Sara devolvió en Wompi un pago retenido sin ejecutar `late-hold dismiss`: sale de la retención (no se puede liberar un pago anulado).
+			$this->note_transaction( $order, $reference, $tx_id, $status );
+			do_action( 'aralia_alert', 'payment_voided', 'pedido ' . $order->get_id() . ' retenido anulado' );
+			return 'late_hold_voided';
 		}
 
 		// DECLINED, ERROR o VOIDED de un intento sin pago. Si la conciliación ya lo anotó (misma transacción y mismo estado), no se cuenta
