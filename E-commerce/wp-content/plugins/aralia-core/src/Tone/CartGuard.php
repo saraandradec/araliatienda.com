@@ -48,10 +48,8 @@ final class CartGuard {
 			return true;
 		}
 		if ( ToneRules::REQUIRED === ToneRules::evaluate( ToneRules::facts_for_ids( (int) $product_id, (int) $variation_id ) ) ) {
-			// La Store API repite la validación con su propia excepción: aquí no se deja un aviso en la sesión de quien la llama por REST.
-			if ( ! ( function_exists( 'WC' ) && WC()->is_rest_api_request() ) ) {
-				wc_add_notice( ToneRules::MESSAGE, 'error' );
-			}
+			// El aviso se deja SIEMPRE: la Store API lo convierte en su error legible (sin él diría «no está disponible para la compra»).
+			wc_add_notice( ToneRules::MESSAGE, 'error' );
 			return false;
 		}
 		return true;

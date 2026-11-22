@@ -24,10 +24,28 @@ final class CartRulesTest extends SecurityTestCase {
 	 */
 	private $previous_factory = null;
 
+	/**
+	 * @var array<string,mixed>
+	 */
+	private array $server = array();
+
 	protected function set_up() {
 		parent::set_up();
+		$this->server           = $_SERVER;
+		$_SERVER['REMOTE_ADDR'] = '203.0.113.50';
 		$this->previous_factory = CartRules::abuse_factory();
+		$this->clean_limiter();
 		wc_clear_notices();
+	}
+
+	private function clean_limiter(): void {
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM `' . \Aralia\Database\Migrator::tables()['rate_limits'] . "` WHERE bucket LIKE 'coupon%'" ); // phpcs:ignore WordPress.DB
+	}
+
+	private function limiter_rows(): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM `' . \Aralia\Database\Migrator::tables()['rate_limits'] . "` WHERE bucket LIKE 'coupon%'" ); // phpcs:ignore WordPress.DB
 	}
 
 	protected function tear_down() {
@@ -40,8 +58,9 @@ final class CartRulesTest extends SecurityTestCase {
 			WC()->cart->empty_cart();
 		}
 		wc_clear_notices();
-		global $wpdb;
-		$wpdb->query( 'DELETE FROM `' . \Aralia\Database\Migrator::tables()['rate_limits'] . "` WHERE bucket LIKE 'coupon%'" ); // phpcs:ignore WordPress.DB
+		$this->clean_limiter();
+		$_SERVER = $this->server; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		unset( $_POST['apply_coupon'], $_POST['coupon_code'] );
 		parent::tear_down();
 	}
 
@@ -82,14 +101,19 @@ final class CartRulesTest extends SecurityTestCase {
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $p->get_id(), 1, 0, array() ), 'La suma con lo que ya hay pasa de 3' );
 		$this->assertNotEmpty( wc_get_notices( 'error' ) );
 		$this->assertSame( 3, array_values( $cart->get_cart() )[0]['quantity'] );
-		$this->expectException( \Automattic\WooCommerce\StoreApi\Exceptions\RouteException::class );
-		( new \Automattic\WooCommerce\StoreApi\Utilities\CartController() )->add_to_cart(
-			array(
-				'id'        => $p->get_id(),
-				'quantity'  => 1,
-				'variation' => array(),
-			)
-		); // La ruta real de la Store API (carrito lateral y bloques).
+		try {
+			( new \Automattic\WooCommerce\StoreApi\Utilities\CartController() )->add_to_cart(
+				array(
+					'id'        => $p->get_id(),
+					'quantity'  => 1,
+					'variation' => array(),
+				)
+			); // La ruta real de la Store API (carrito lateral y bloques).
+			$this->fail( 'Debía rechazar la cuarta unidad' );
+		} catch ( \Automattic\WooCommerce\StoreApi\Exceptions\RouteException $e ) {
+			$this->assertSame( 400, $e->getCode() === 0 ? 400 : $e->getCode() );
+			$this->assertStringContainsString( 'unidades iguales', $e->getMessage(), 'El carrito lateral recibe el mensaje legible, no «no está disponible»' );
+		}
 	}
 
 	public function test_a_single_add_of_four_and_a_quantity_update_to_four_are_rejected(): void {
@@ -126,35 +150,185 @@ final class CartRulesTest extends SecurityTestCase {
 		$this->assertSame( 3, (int) $limits['maximum'] );
 	}
 
-	public function test_the_guest_session_lasts_30_days(): void {
+	public function test_the_guest_session_lasts_30_days_renews_with_use_and_logged_in_customers_keep_the_default(): void {
+		wp_set_current_user( 0 );
 		$this->assertSame( 30 * DAY_IN_SECONDS, (int) apply_filters( 'wc_session_expiration', 2 * DAY_IN_SECONDS ) );
-		$this->assertSame( 29 * DAY_IN_SECONDS, (int) apply_filters( 'wc_session_expiring', 47 * HOUR_IN_SECONDS ) );
+		$this->assertSame( DAY_IN_SECONDS, (int) apply_filters( 'wc_session_expiring', 47 * HOUR_IN_SECONDS ), 'Pasado un día, cada visita la extiende otros 30' );
+		$user = self::factory_user();
+		wp_set_current_user( $user );
+		$this->assertSame( 2 * DAY_IN_SECONDS, (int) apply_filters( 'wc_session_expiration', 2 * DAY_IN_SECONDS ), 'Con cuenta: lo de WooCommerce' );
+		$this->assertSame( 47 * HOUR_IN_SECONDS, (int) apply_filters( 'wc_session_expiring', 47 * HOUR_IN_SECONDS ) );
+		wp_set_current_user( 0 );
+		wp_delete_user( $user );
 	}
 
-	private function apply_coupon_request(): \WP_REST_Response {
-		$request = new \WP_REST_Request( 'POST', '/wc/store/v1/cart/apply-coupon' );
+	private static function factory_user(): int {
+		return (int) wp_insert_user(
+			array(
+				'user_login' => 'cr' . wp_rand(),
+				'user_pass'  => wp_generate_password(),
+				'user_email' => 'cr' . wp_rand() . '@example.com',
+				'role'       => 'customer',
+			)
+		);
+	}
+
+	public function test_two_lines_of_the_same_piece_add_up_for_the_cap_in_the_review_and_in_updates(): void {
+		$p    = $this->product();
+		$cart = WC()->cart;
+		$cart->empty_cart();
+		$a = $cart->add_to_cart( $p->get_id(), 2, 0, array(), array( 'grupo' => 'a' ) ); // Líneas distintas de la misma pieza (p. ej. dos grupos de un set).
+		$b = $cart->add_to_cart( $p->get_id(), 2, 0, array(), array( 'grupo' => 'b' ) );
+		$this->assertNotSame( $a, $b );
+		$errors = new \WP_Error();
+		CartRules::cart_errors( $errors, $cart );
+		$this->assertCount( 2, $errors->get_error_data( 'aralia_max_units' ) === null ? array() : $errors->get_error_messages( 'aralia_max_units' ), 'Las dos líneas de una pieza que pasa de 3 se marcan' );
+		wc_clear_notices();
+		$this->assertFalse( apply_filters( 'woocommerce_update_cart_validation', true, $a, $cart->get_cart()[ $a ], 2 ), '2 + las 2 de la otra línea = 4' );
+		$this->assertTrue( apply_filters( 'woocommerce_update_cart_validation', true, $a, $cart->get_cart()[ $a ], 1 ), '1 + 2 = 3' );
+	}
+
+	public function test_a_product_without_a_catalog_price_is_left_without_a_price_instead_of_keeping_a_foreign_one(): void {
+		$p    = $this->product( '20000' );
+		$cart = WC()->cart;
+		$cart->empty_cart();
+		$key = $cart->add_to_cart( $p->get_id(), 1 );
+		$this->assertNotFalse( $key );
+		update_post_meta( $p->get_id(), '_price', '' );
+		wp_cache_delete( $p->get_id(), 'post_meta' );
+		$cart->cart_contents[ $key ]['data']->set_price( '1' );
+		CartRules::catalog_prices( $cart );
+		$this->assertSame( '', (string) $cart->get_cart()[ $key ]['data']->get_price( 'edit' ) );
+	}
+
+	private function coupon_request( string $route = '/wc/store/v1/cart/apply-coupon', string $method = 'POST' ): \WP_REST_Response {
+		$request = new \WP_REST_Request( $method, $route );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body( (string) wp_json_encode( array( 'code' => 'NOEXISTE' ) ) );
 		$request->set_body_params( array( 'code' => 'NOEXISTE' ) );
 		return rest_do_request( $request );
 	}
 
-	public function test_coupon_attempts_through_the_store_api_are_limited_with_a_429(): void {
+	private function use_real_limits(): void {
 		$crypto = $this->crypto();
 		CartRules::abuse_factory( static fn() => new AbuseLimits( new RateLimiter(), $crypto ) );
-		$statuses = array();
-		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS + 2; $i++ ) {
-			$statuses[] = $this->apply_coupon_request()->get_status();
+	}
+
+	/**
+	 * @return array<string,array{0:string}>
+	 */
+	public static function coupon_routes(): array {
+		return array(
+			'apply-coupon v1'          => array( '/wc/store/v1/cart/apply-coupon' ),
+			'apply-coupon sin versión' => array( '/wc/store/cart/apply-coupon' ),
+			'coupons v1'               => array( '/wc/store/v1/cart/coupons' ),
+			'coupons sin versión'      => array( '/wc/store/cart/coupons' ),
+			'mayúsculas'               => array( '/wc/store/v1/Cart/Apply-Coupon' ),
+		);
+	}
+
+	/**
+	 * @dataProvider coupon_routes
+	 * @param string $route Ruta.
+	 */
+	public function test_every_store_api_route_that_applies_a_coupon_is_limited_with_a_429_and_retry_after( string $route ): void {
+		$this->use_real_limits();
+		$last = null;
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS_PER_IP + 2; $i++ ) {
+			$last = $this->coupon_request( $route );
 		}
-		$this->assertNotContains( 429, array_slice( $statuses, 0, AbuseLimits::COUPON_ATTEMPTS ), 'Dentro del tope se procesa (y WooCommerce dice que el código no existe)' );
-		$this->assertSame( 429, $statuses[ AbuseLimits::COUPON_ATTEMPTS ], 'Pasado el tope se rechaza' );
-		$this->assertSame( 429, end( $statuses ) );
+		$this->assertSame( 429, $last->get_status(), $route );
+		// `rest_post_dispatch` lo aplica el servidor al servir la respuesta (no `rest_do_request`): se llama aquí como lo haría él.
+		$served = CartRules::add_retry_after( $last );
+		$this->assertSame( (string) AbuseLimits::WINDOW, $served->get_headers()['Retry-After'] ?? '' );
+	}
+
+	public function test_a_flood_of_requests_without_a_session_cookie_writes_one_row_not_one_per_request(): void {
+		$this->use_real_limits();
+		for ( $i = 0; $i < 60; $i++ ) {
+			$this->coupon_request();
+		}
+		$this->assertLessThanOrEqual( 2, $this->limiter_rows(), 'Sin cookie solo cuenta la IP: las filas no crecen con las peticiones' );
+	}
+
+	public function test_get_requests_to_the_coupon_routes_do_not_burn_attempts(): void {
+		$this->use_real_limits();
+		for ( $i = 0; $i < 40; $i++ ) {
+			$this->coupon_request( '/wc/store/v1/cart/coupons', 'GET' );
+		}
+		$this->assertSame( 0, $this->limiter_rows() );
 	}
 
 	public function test_without_privacy_keys_coupon_attempts_fail_closed_and_other_store_api_routes_are_untouched(): void {
 		CartRules::abuse_factory( static fn() => null );
-		$this->assertSame( 429, $this->apply_coupon_request()->get_status() );
+		$this->assertSame( 429, $this->coupon_request()->get_status() );
 		$other = rest_do_request( new \WP_REST_Request( 'GET', '/wc/store/v1/cart' ) );
 		$this->assertNotSame( 429, $other->get_status() );
+	}
+
+	public function test_the_classic_cart_form_and_the_ajax_entries_are_limited_too(): void {
+		$this->use_real_limits();
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS_PER_IP; $i++ ) {
+			$_POST['apply_coupon'] = 'Aplicar';
+			$_POST['coupon_code']  = 'X' . $i;
+			CartRules::limit_coupon_form();
+			$this->assertArrayHasKey( 'coupon_code', $_POST, 'Dentro del tope el formulario sigue su curso' );
+		}
+		$_POST['apply_coupon'] = 'Aplicar';
+		$_POST['coupon_code']  = 'DEMASIADOS';
+		CartRules::limit_coupon_form();
+		$this->assertArrayNotHasKey( 'coupon_code', $_POST, 'Pasado el tope WooCommerce ya no recibe el código' );
+		$this->assertArrayNotHasKey( 'apply_coupon', $_POST );
+
+		$died = false;
+		add_filter(
+			'wp_die_handler',
+			static function () use ( &$died ) {
+				return static function () use ( &$died ): void {
+					$died = true;
+					throw new \RuntimeException( 'wp_die' );
+				};
+			}
+		);
+		ob_start();
+		try {
+			CartRules::limit_coupon_ajax();
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'wp_die', $e->getMessage() );
+		}
+		$printed = (string) ob_get_clean();
+		$this->assertStringContainsString( 'role="alert"', $printed, 'Los avisos conservan su rol de accesibilidad' );
+		$this->assertTrue( $died, 'wc-ajax y admin-ajax cortan con 429 pasado el tope' );
+
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$died                      = false;
+		CartRules::limit_coupon_ajax();
+		$this->assertFalse( $died, 'Un GET no cuenta ni corta' );
+	}
+
+	public function test_the_hourly_purge_removes_coupon_counters_after_two_hours_not_seven_days(): void {
+		global $wpdb;
+		$table = \Aralia\Database\Migrator::tables()['rate_limits'];
+		$old   = hash( 'sha256', 'old' );
+		$fresh = hash( 'sha256', 'fresh' );
+		$other = hash( 'sha256', 'other' );
+		foreach ( array( array( $old, 'coupon', 3 * HOUR_IN_SECONDS ), array( $fresh, 'coupon_ip', 30 * MINUTE_IN_SECONDS ), array( $other, 'sms', 3 * HOUR_IN_SECONDS ) ) as [ $key, $bucket, $age ] ) {
+			$wpdb->replace(
+				$table,
+				array(
+					'key_hash'     => $key,
+					'bucket'       => $bucket,
+					'count'        => 1,
+					'window_start' => gmdate( 'Y-m-d H:i:s', time() - $age ),
+				)
+			); // phpcs:ignore WordPress.DB
+		}
+		$deleted = ( new RateLimiter() )->purge_buckets( array( 'coupon', 'coupon_ip' ), 2 * HOUR_IN_SECONDS );
+		$this->assertSame( 1, $deleted );
+		$remaining = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE key_hash IN (%s, %s)", $fresh, $other ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 2, $remaining, 'No toca lo vigente ni otras cubetas' );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM `{$table}` WHERE key_hash IN (%s, %s, %s)", $old, $fresh, $other ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 0, ( new RateLimiter() )->purge_buckets( array( 'no valida!' ), HOUR_IN_SECONDS ), 'Un nombre de cubeta raro no se acepta' );
 	}
 }

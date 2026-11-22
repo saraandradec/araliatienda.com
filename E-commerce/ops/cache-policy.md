@@ -26,3 +26,13 @@ Estas opciones no se pueden fijar desde el código; hay que hacerlas en el panel
 
 ## Verificación
 `T-CSP-CACHE` (Fase 2 del plan): una página pública cacheada debe seguir sirviendo una CSP cuyos hashes sean un SUBCONJUNTO de los scripts inline de su cuerpo, y cada inline ejecutable del cuerpo sin hash debe reportarse (los scripts que no pasan por la API de WordPress NO tienen hash a propósito).
+
+## Sesiones de invitada de 30 días y la caché de página (T086, verificar en staging)
+
+La cookie `wp_woocommerce_session_*` de una invitada ahora dura 30 días (antes 2), así que muchas más visitas la llevan. Hay que comprobar con LiteSpeed en staging (y repetirlo en la prueba de humo k6):
+
+1. Que LiteSpeed NO pase a caché privada ni deje de cachear a quien trae esa cookie (si lo hace, la tasa de aciertos cae durante 30 días: D-3, N-07); la política de variación por cookie debe depender de `woocommerce_items_in_cart`/`woocommerce_cart_hash`, no de la sesión.
+2. Que ninguna respuesta cacheada lleve un `Set-Cookie` de sesión.
+3. Que el carrito lateral (T088) se hidrate siempre con `GET /wc/store/v1/cart` (nunca con fragmentos ni cookies): al reabrir el navegador, la página cacheada no refleja el carrito.
+4. Que `/wc/store/*`, `?wc-ajax=*` y los POST del carrito nunca se cacheen (los límites de cupones y el tope de unidades dependen de ello).
+

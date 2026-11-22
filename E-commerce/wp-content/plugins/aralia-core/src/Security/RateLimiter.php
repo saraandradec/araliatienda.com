@@ -172,4 +172,34 @@ class RateLimiter {
 		}
 		return $total;
 	}
+
+	/**
+	 * Purga ventanas vencidas de ciertas cubetas con SU ventana real (la purga general espera 7 días; un contador de 1 hora no debe vivir tanto).
+	 *
+	 * @param string[] $buckets            Cubetas (p. ej. `coupon`, `coupon_ip`).
+	 * @param int      $older_than_seconds Antigüedad mínima de la ventana.
+	 * @param int      $batch              Filas por lote.
+	 * @param int      $max_batches        Lotes máximos por llamada.
+	 * @return int Filas borradas.
+	 */
+	public function purge_buckets( array $buckets, int $older_than_seconds, int $batch = 1000, int $max_batches = 50 ): int {
+		$buckets = array_values( array_filter( $buckets, static fn( $b ) => is_string( $b ) && 1 === preg_match( '/^[a-z0-9_:\-]{1,40}$/', $b ) ) );
+		if ( array() === $buckets ) {
+			return 0;
+		}
+		$table        = $this->table();
+		$batch        = max( 1, $batch );
+		$placeholders = implode( ',', array_fill( 0, count( $buckets ), '%s' ) );
+		$total        = 0;
+		for ( $i = 0; $i < $max_batches; $i++ ) {
+			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery
+			$res = (int) $this->db->query( $this->db->prepare( "DELETE FROM `{$table}` WHERE bucket IN ({$placeholders}) AND window_start < UTC_TIMESTAMP() - INTERVAL %d SECOND LIMIT %d", array_merge( $buckets, array( max( 1, $older_than_seconds ), $batch ) ) ) );
+			// phpcs:enable
+			$total += $res;
+			if ( $res < $batch ) {
+				break;
+			}
+		}
+		return $total;
+	}
 }
