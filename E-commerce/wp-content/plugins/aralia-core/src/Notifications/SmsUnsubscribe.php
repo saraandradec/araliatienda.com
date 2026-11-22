@@ -102,35 +102,80 @@ final class SmsUnsubscribe {
 	}
 
 	/**
-	 * Atiende la baja.
+	 * Atiende la baja. TODA respuesta (también los errores) va sin caché: una baja o un 503 en caché dejaría la baja sin hacerse (FR-063, Ley 1581).
 	 *
 	 * @param \WP_REST_Request $request Petición.
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function handle( \WP_REST_Request $request ) {
+		self::no_cache();
 		$limited = OrderAccess::limit( 'sms-unsubscribe', OrderAccess::ip(), self::MAX_PER_MIN );
 		if ( null !== $limited ) {
-			return $limited;
+			return self::respond( $request, $limited->get_status(), 'Demasiados intentos. Inténtalo de nuevo en un minuto.', $limited );
 		}
 		$order_id = absint( $request->get_param( 'o' ) );
 		$order    = $order_id > 0 ? wc_get_order( $order_id ) : false;
 		if ( ! $order instanceof \WC_Order || ! hash_equals( self::token( $order_id ), (string) $request->get_param( 't' ) ) ) {
-			return OrderAccess::error( 'aralia_unsubscribe_invalid', 'Este enlace no es válido.', 403 );
+			return self::respond( $request, 403, 'Este enlace no es válido.' );
 		}
+		$phone = (string) $order->get_billing_phone();
 		try {
-			( null !== self::$consents_factory ? ( self::$consents_factory )() : new Consents() )->revoke( 'phone', (string) $order->get_billing_phone(), 'sms' );
+			$consents = null !== self::$consents_factory ? ( self::$consents_factory )() : new Consents();
+			$consents->revoke( 'phone', $phone, 'sms' );
+		} catch ( \InvalidArgumentException $e ) {
+			unset( $e ); // Celular vacío o inválido: no hay nada que revocar, y reintentar no lo arreglará.
 		} catch ( \Throwable $e ) {
 			unset( $e );
-			return OrderAccess::error( 'aralia_unsubscribe_failed', 'No pudimos procesar la baja. Inténtalo de nuevo en un momento.', 503 );
+			return self::respond( $request, 503, 'No pudimos procesar la baja. Inténtalo de nuevo en un momento.' );
 		}
-		$response = new \WP_REST_Response(
+		return self::respond( $request, 200, 'Listo: no te enviaremos más mensajes de texto.' );
+	}
+
+	/**
+	 * Respuesta sin caché; en GET (enlace abierto desde el celular) se sirve como una página mínima de marca en lugar de JSON.
+	 *
+	 * @param \WP_REST_Request           $request  Petición.
+	 * @param int                        $status   Estado HTTP.
+	 * @param string                     $message  Mensaje para la clienta.
+	 * @param \WP_REST_Response|null     $response Respuesta ya armada (p. ej. 429).
+	 * @return \WP_REST_Response
+	 */
+	private static function respond( \WP_REST_Request $request, int $status, string $message, ?\WP_REST_Response $response = null ): \WP_REST_Response {
+		$response = $response ?? new \WP_REST_Response(
 			array(
-				'code'    => 'aralia_unsubscribed',
-				'message' => 'Listo: no te enviaremos más mensajes de texto.',
+				'code'    => 200 === $status ? 'aralia_unsubscribed' : 'aralia_unsubscribe_error',
+				'message' => $message,
 			),
-			200
+			$status
 		);
 		$response->header( 'Cache-Control', 'no-store' );
+		if ( 'GET' === $request->get_method() ) {
+			add_filter(
+				'rest_pre_serve_request',
+				static function ( $served, $result ) use ( $response, $message ) {
+					if ( $result !== $response ) {
+						return $served;
+					}
+					header( 'Content-Type: text/html; charset=utf-8' );
+					header( 'X-Robots-Tag: noindex' );
+					echo '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aralía Beauty Store</title></head>'
+						. '<body style="margin:0;background:#F3F7EF;color:#3A0F28;font-family:Georgia,serif"><main style="max-width:480px;margin:15vh auto;padding:0 20px;text-align:center">'
+						. '<p style="font-size:22px;letter-spacing:1px;color:#5D2044">Aralía Beauty Store</p><p style="font-size:18px">' . esc_html( $message ) . '</p></main></body></html>'; // phpcs:ignore WordPress.Security.EscapeOutput
+					return true;
+				},
+				10,
+				2
+			);
+		}
 		return $response;
+	}
+
+	/**
+	 * Pide a la caché de página (LiteSpeed) y a la CDN que no guarden esta respuesta.
+	 *
+	 * @return void
+	 */
+	private static function no_cache(): void {
+		do_action( 'litespeed_control_set_nocache', 'aralia sms-unsubscribe' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Gancho de LiteSpeed Cache.
 	}
 }

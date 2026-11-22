@@ -49,10 +49,11 @@ final class PaymentMailTest extends SecurityTestCase {
 	}
 
 	protected function tear_down() {
+		SmsUnsubscribe::use_consents( null );
+		as_unschedule_all_actions( PaymentMail::HOOK );
+		global $wpdb;
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", PaymentMail::CLAIM_PREFIX . '%' ) ); // phpcs:ignore WordPress.DB
 		foreach ( $this->orders as $id ) {
-			foreach ( array( 'received', 'approved', 'declined', 'expired' ) as $kind ) {
-				as_unschedule_all_actions( PaymentMail::HOOK, array( $id, $kind, '', 1 ), PaymentMail::GROUP );
-			}
 			$o = wc_get_order( $id );
 			if ( $o ) {
 				$o->delete( true );
@@ -196,15 +197,96 @@ final class PaymentMailTest extends SecurityTestCase {
 		$this->assertSame( array(), $this->calls, 'No se avisa de lo que la clienta pidió' );
 	}
 
-	public function test_a_brevo_failure_retries_later_and_alerts_after_the_last_attempt(): void {
+	public function test_a_brevo_failure_retries_later_and_a_soft_mail_failed_notice_follows_the_last_attempt(): void {
 		$order = $this->order();
 		$mail  = $this->mail( 500 );
 		$mail->deliver( $order->get_id(), 'received', '', 1 );
 		$this->assertNotFalse( as_next_scheduled_action( PaymentMail::HOOK, array( $order->get_id(), 'received', '', 2 ), PaymentMail::GROUP ), 'Se reintenta' );
 		$this->assertSame( array(), $this->alerts );
 		$mail->deliver( $order->get_id(), 'received', '', PaymentMail::MAX_ATTEMPTS );
-		$this->assertNotEmpty( array_filter( $this->alerts, static fn( $a ) => 'payment_mismatch' === $a[0] ), 'Tras el último intento Sara se entera' );
-		as_unschedule_all_actions( PaymentMail::HOOK, array( $order->get_id(), 'received', '', 2 ), PaymentMail::GROUP );
+		$this->assertNotEmpty( array_filter( $this->alerts, static fn( $a ) => 'mail_failed' === $a[0] ), 'Tras el último intento Sara se entera' );
+		$this->assertEmpty( array_filter( $this->alerts, static fn( $a ) => 'payment_mismatch' === $a[0] ), 'Sin confundirlo con un fallo de conciliación de pagos' );
+	}
+
+	public function test_a_permanent_failure_is_not_retried(): void {
+		$order = $this->order();
+		$order->set_billing_email( '' );
+		$order->save();
+		$this->mail()->deliver( $order->get_id(), 'received', '', 1 );
+		$this->assertFalse( as_next_scheduled_action( PaymentMail::HOOK, array( $order->get_id(), 'received', '', 2 ), PaymentMail::GROUP ) );
+		$this->assertNotEmpty( array_filter( $this->alerts, static fn( $a ) => 'mail_failed' === $a[0] ) );
+
+		$this->alerts = array();
+		$second       = $this->order();
+		$no_key       = new PaymentMail( new BrevoClient( '', $this->fake_http( $this->http_response( 201, '{}' ), $this->calls ) ), null );
+		$no_key->deliver( $second->get_id(), 'received', '', 1 );
+		$this->assertFalse( as_next_scheduled_action( PaymentMail::HOOK, array( $second->get_id(), 'received', '', 2 ), PaymentMail::GROUP ), 'Sin llave de Brevo reintentar no sirve' );
+		$this->assertNotEmpty( array_filter( $this->alerts, static fn( $a ) => 'mail_failed' === $a[0] ) );
+	}
+
+	public function test_an_exception_while_delivering_is_retried_instead_of_failing_the_queue_action(): void {
+		$order = $this->order();
+		$crypto = $this->crypto();
+		$boom   = static function () {
+			throw new \RuntimeException( 'boom' );
+		};
+		$mail = new PaymentMail( new BrevoClient( 'k', $boom, new RateLimiter(), $crypto ), null );
+		$mail->deliver( $order->get_id(), 'received', '', 1 );
+		$this->assertNotFalse( as_next_scheduled_action( PaymentMail::HOOK, array( $order->get_id(), 'received', '', 2 ), PaymentMail::GROUP ) );
+	}
+
+	public function test_a_second_delivery_of_the_same_mail_cannot_send_while_the_first_holds_the_reservation(): void {
+		global $wpdb;
+		$order = $this->order();
+		$name  = PaymentMail::claim_name( $order->get_id(), 'received' );
+		$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, 'p:' . time() ) ); // phpcs:ignore WordPress.DB
+		$this->mail()->deliver( $order->get_id(), 'received', '', 2 );
+		$this->assertSame( array(), $this->calls, 'Otra entrega ya tiene la reserva' );
+
+		$wpdb->update( $wpdb->options, array( 'option_value' => 'p:' . ( time() - PaymentMail::CLAIM_TTL - 5 ) ), array( 'option_name' => $name ) ); // phpcs:ignore WordPress.DB
+		wp_cache_delete( $name, 'options' );
+		$this->mail()->deliver( $order->get_id(), 'received', '', 2 );
+		$this->assertCount( 1, $this->bodies( BrevoClient::EMAIL_URL ), 'Una reserva vencida (proceso muerto) se retoma' );
+	}
+
+	public function test_a_failed_sms_is_retried_without_resending_the_email(): void {
+		$order = $this->order();
+		$this->to_status( $order, 'processing', StateMachine::PAYMENT );
+		$crypto   = $this->crypto();
+		$consents = new Consents( $crypto );
+		$consents->grant( 'phone', '3001234567', 'sms', 'v1', 'checkout', '203.0.113.7' );
+		$calls = &$this->calls;
+		$http  = function ( string $url, array $args ) use ( &$calls ) {
+			$calls[] = array( 'url' => $url, 'args' => $args );
+			return $this->http_response( BrevoClient::SMS_URL === $url ? 500 : 201, '{}' );
+		};
+		$mail = new PaymentMail( new BrevoClient( 'k', $http, new RateLimiter(), $crypto ), $consents );
+		$mail->deliver( $order->get_id(), 'approved', '', 1 );
+		$this->assertNotFalse( as_next_scheduled_action( PaymentMail::HOOK, array( $order->get_id(), 'approved', '', 2 ), PaymentMail::GROUP ), 'El SMS fallido se reintenta' );
+		$mail->deliver( $order->get_id(), 'approved', '', 2 );
+		$this->assertCount( 1, $this->bodies( BrevoClient::EMAIL_URL ), 'El correo no se repite' );
+		$this->assertCount( 2, $this->bodies( BrevoClient::SMS_URL ), 'El SMS se intentó dos veces' );
+	}
+
+	public function test_received_is_skipped_when_the_order_was_already_paid(): void {
+		$order = $this->order();
+		$this->to_status( $order, 'processing', StateMachine::PAYMENT );
+		$this->mail()->deliver( $order->get_id(), 'received', '', 1 );
+		$this->assertSame( array(), $this->calls );
+	}
+
+	public function test_the_real_transition_hooks_enqueue_without_calling_brevo(): void {
+		$order = $this->order();
+		$id    = $order->get_id();
+		do_action( 'woocommerce_store_api_checkout_order_processed', wc_get_order( $id ) );
+		$this->to_status( $order, 'processing', StateMachine::PAYMENT );
+		do_action( 'aralia_payment_declined', $id, '1-1' );
+		do_action( 'aralia_order_expired', $id );
+		foreach ( array( array( 'received', '' ), array( 'approved', '' ), array( 'declined', '1-1' ), array( 'expired', '' ) ) as [ $kind, $ref ] ) {
+			$this->assertNotFalse( as_next_scheduled_action( PaymentMail::HOOK, array( $id, $kind, $ref, 1 ), PaymentMail::GROUP ), $kind );
+		}
+		do_action( 'woocommerce_checkout_order_processed', $id, array(), $order ); // Repetido: no duplica la acción en cola.
+		$this->assertSame( array(), $this->calls );
 	}
 
 	public function test_the_unsubscribe_link_revokes_only_with_a_valid_signature(): void {
@@ -216,7 +298,10 @@ final class PaymentMailTest extends SecurityTestCase {
 		$bad = new \WP_REST_Request( 'GET', '/aralia/v1/sms-unsubscribe' );
 		$bad->set_param( 'o', $order->get_id() );
 		$bad->set_param( 't', str_repeat( '0', 32 ) );
-		$this->assertInstanceOf( \WP_Error::class, SmsUnsubscribe::handle( $bad ) );
+		$denied = SmsUnsubscribe::handle( $bad );
+		$this->assertInstanceOf( \WP_REST_Response::class, $denied );
+		$this->assertSame( 403, $denied->get_status() );
+		$this->assertSame( 'no-store', $denied->get_headers()['Cache-Control'], 'Ni los errores se cachean' );
 		$this->assertTrue( $consents->is_active( 'phone', '3001234567', 'sms' ) );
 
 		$ok = new \WP_REST_Request( 'GET', '/aralia/v1/sms-unsubscribe' );
@@ -226,6 +311,11 @@ final class PaymentMailTest extends SecurityTestCase {
 		$this->assertInstanceOf( \WP_REST_Response::class, $response );
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertFalse( $consents->is_active( 'phone', '3001234567', 'sms' ) );
-		SmsUnsubscribe::use_consents( null );
+
+		$blank = $this->order( 'wompi', '' );
+		$req   = new \WP_REST_Request( 'GET', '/aralia/v1/sms-unsubscribe' );
+		$req->set_param( 'o', $blank->get_id() );
+		$req->set_param( 't', SmsUnsubscribe::token( $blank->get_id() ) );
+		$this->assertSame( 200, SmsUnsubscribe::handle( $req )->get_status(), 'Un pedido sin celular válido no tiene nada que revocar: no se pide reintentar' );
 	}
 }

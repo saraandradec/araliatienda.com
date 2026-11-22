@@ -15,6 +15,7 @@ Destinataria: Sara. Fuente: `aralia-core` (clase `Aralia\Security\Alerts`) y Wor
 | `late_after_reorder` | un pago llegó tarde a un pedido cancelado al que la clienta ya había vuelto con «Volver a mi carrito» (puede haber DOS pedidos pagados; runbook `duplicate-charge`) | Crítico | Guard (`EventHandler`, T065) |
 | `duplicate_charge` | otro intento APPROVED sobre un pedido ya pagado (posible doble cobro; runbook `duplicate-charge`, T064) | Crítico | Guard (T060) → `DoubleCharge::record` (T064): una alerta por transacción |
 | `payment_voided` | evento VOIDED verificado sobre un pedido pagado (también cuando se anula la transacción original y otra sigue aprobada: el pedido sigue pagado con la otra) | Crítico | Guard (T060, **cableado**) |
+| `mail_failed` | un correo o SMS del pago no se pudo enviar tras los reintentos, o falla permanente (sin llave de Brevo, correo inválido); una por hora | Aviso | `PaymentMail` (T070) |
 | `late_payment` | pago aprobado tardío en un pedido cancelado de más de 24 h | Aviso | Guard (T060, **cableado**) |
 | `script_critical` | nuevo `<script src>`, cambio de `widget.js` o de las cabeceras de seguridad | Crítico | `tools/script-monitor` |
 | `script_inline` | cambio en un script inline normalizado | Aviso (revisar en 48 h) | `tools/script-monitor` |
@@ -34,7 +35,7 @@ Destinataria: Sara. Fuente: `aralia-core` (clase `Aralia\Security\Alerts`) y Wor
 
 ## Estado del cableado
 
-Conectados hoy: `admin_role_change` (AuditLog), `blocked_transition`, `nostock`, `expiry_late`, `pending_unconfirmed_at_cap` y `deferred_unresolved` (Orders, T053–T058) y `checksum_invalid`, `payment_mismatch`, `duplicate_charge`, `late_after_reorder`, `payment_voided`, `late_payment` y `payment_declines` (guard, T060). Los demás eventos los levantarán las tareas de su flujo: `deferred_unresolved` y `late_payment` (aprobado de más de 24 h) también desde la conciliación (T063), `script_*` (T138), `low_stock` (T094), copias (T149). Hasta entonces, **no hay alerta** para ellos.
+Conectados hoy: `admin_role_change` (AuditLog), `blocked_transition`, `nostock`, `expiry_late`, `pending_unconfirmed_at_cap` y `deferred_unresolved` (Orders, T053–T058) y `checksum_invalid`, `payment_mismatch`, `duplicate_charge`, `late_after_reorder`, `payment_voided`, `late_payment` y `payment_declines` (guard, T060) y `mail_failed` (correos del pago, T070). Los demás eventos los levantarán las tareas de su flujo: `deferred_unresolved` y `late_payment` (aprobado de más de 24 h) también desde la conciliación (T063), `script_*` (T138), `low_stock` (T094), copias (T149). Hasta entonces, **no hay alerta** para ellos.
 
 ## Entrega y destinos
 

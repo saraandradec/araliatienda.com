@@ -17,13 +17,17 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Los ganchos de transición SOLO encolan (Action Scheduler): corren con el candado del pedido tomado, así que aquí no hay `OrderLock` ni HTTP
  * síncrono. El envío ocurre en `aralia_send_order_mail`, que vuelve a comprobar el estado del pedido (un correo en cola no debe salir si el pedido
- * cambió), es idempotente por pedido y tipo (`_ara_mail_sent`) y se reintenta hasta 3 veces si Brevo falla.
+ * cambió), es idempotente por pedido y tipo con una RESERVA atómica antes de enviar (fila en `wp_options`: `INSERT IGNORE`; dos entregas simultáneas no
+ * duplican ni el correo ni el SMS) y se reintenta hasta 3 veces solo ante fallos transitorios (Brevo caído); un fallo permanente (sin llave,
+ * correo inválido, plantilla sin enlace) no se reintenta y avisa con `mail_failed`. Entrega «al menos una vez»: si el proceso cae entre el envío y la
+ * marca, el reintento puede repetir ese correo.
  */
 final class PaymentMail {
 
 	public const HOOK         = 'aralia_send_order_mail';
 	public const GROUP        = 'aralia';
-	public const META_SENT    = '_ara_mail_sent';
+	public const CLAIM_PREFIX = 'aralia_mail_';
+	public const CLAIM_TTL    = 600;
 	public const MAX_ATTEMPTS = 3;
 
 	/**
@@ -131,12 +135,20 @@ final class PaymentMail {
 		if ( $order_id <= 0 || ! function_exists( 'as_enqueue_async_action' ) ) {
 			return;
 		}
-		$ref  = substr( preg_replace( '/[^A-Za-z0-9_-]/', '', $ref ) ?? '', 0, 32 );
-		$args = array( $order_id, $kind, $ref, 1 );
-		if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( self::HOOK, $args, self::GROUP ) ) {
-			return;
+		$ref = substr( preg_replace( '/[^A-Za-z0-9_-]/', '', $ref ) ?? '', 0, 32 );
+		try {
+			// La reserva atómica de `deliver` hace inofensivo un duplicado; esta comprobación solo evita llenar la cola.
+			foreach ( range( 1, self::MAX_ATTEMPTS ) as $attempt ) {
+				if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( self::HOOK, array( $order_id, $kind, $ref, $attempt ), self::GROUP ) ) {
+					return;
+				}
+			}
+			as_enqueue_async_action( self::HOOK, array( $order_id, $kind, $ref, 1 ), self::GROUP );
+		} catch ( \Throwable $e ) {
+			// Un fallo al encolar nunca debe romper la transición del pago que lo dispara (el guard respondería 500 y WooCommerce solo deja una nota).
+			error_log( '[aralia] correo no encolado: ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			do_action( 'aralia_alert', 'mail_failed', 'pedido ' . $order_id . ' sin encolar' );
 		}
-		as_enqueue_async_action( self::HOOK, $args, self::GROUP );
 	}
 
 	/**
@@ -153,25 +165,68 @@ final class PaymentMail {
 		$kind     = (string) $kind;
 		$ref      = (string) $ref;
 		$attempt  = max( 1, (int) $attempt );
-		$order    = wc_get_order( $order_id );
+		try {
+			$this->process( $order_id, $kind, $ref, $attempt );
+		} catch ( \Throwable $e ) {
+			// Una excepción es un fallo transitorio más: se libera lo reservado, se reintenta y, al agotar, se avisa (Action Scheduler no reintenta solo).
+			error_log( '[aralia] correo con error: ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			$this->fail( $order_id, $kind, $ref, $attempt, true );
+		}
+	}
+
+	/**
+	 * Cuerpo de `deliver`.
+	 *
+	 * @param int    $order_id Pedido.
+	 * @param string $kind     Tipo.
+	 * @param string $ref      Referencia.
+	 * @param int    $attempt  Intento.
+	 * @return void
+	 */
+	private function process( int $order_id, string $kind, string $ref, int $attempt ): void {
+		$order = wc_get_order( $order_id );
 		if ( ! $order instanceof \WC_Order || ! in_array( $kind, Templates::KINDS, true ) || ! $this->is_wompi( $order ) || ! $this->still_applies( $order, $kind ) ) {
 			return;
 		}
 		$key = 'declined' === $kind ? 'declined:' . $ref : $kind;
-		if ( ! $this->was_sent( $order, $key ) ) {
-			if ( $this->send_email( $order, $kind ) ) {
-				$this->mark_sent( $order, $key );
-			} elseif ( $attempt < self::MAX_ATTEMPTS ) {
-				$this->retry( $order_id, $kind, $ref, $attempt + 1 );
+		if ( $this->claim( $order_id, $key ) ) {
+			$result = $this->send_email( $order, $kind );
+			if ( 'sent' !== $result ) {
+				$this->release( $order_id, $key );
+				$this->fail( $order_id, $kind, $ref, $attempt, 'transient' === $result );
 				return; // El SMS espera a que el correo salga.
+			}
+			$this->mark_sent( $order_id, $key );
+		}
+		if ( 'approved' === $kind && $this->claim( $order_id, 'approved_sms' ) ) {
+			$sms = $this->send_sms( $order );
+			if ( 'sent' === $sms ) {
+				$this->mark_sent( $order_id, 'approved_sms' );
 			} else {
-				do_action( 'aralia_alert', 'payment_mismatch', 'correo no enviado: pedido ' . $order_id );
-				return;
+				$this->release( $order_id, 'approved_sms' );
+				if ( 'failed' === $sms ) {
+					$this->fail( $order_id, $kind, $ref, $attempt, true ); // Sin consentimiento (`skip`) no es un fallo: simplemente no hay SMS.
+				}
 			}
 		}
-		if ( 'approved' === $kind && ! $this->was_sent( $order, 'approved_sms' ) && $this->send_sms( $order ) ) {
-			$this->mark_sent( $order, 'approved_sms' );
+	}
+
+	/**
+	 * Fallo de envío: reintenta si es transitorio y queda intentos; si no, avisa una vez por hora (`mail_failed`).
+	 *
+	 * @param int    $order_id  Pedido.
+	 * @param string $kind      Tipo.
+	 * @param string $ref       Referencia.
+	 * @param int    $attempt   Intento actual.
+	 * @param bool   $transient ¿Puede arreglarse reintentando?
+	 * @return void
+	 */
+	private function fail( int $order_id, string $kind, string $ref, int $attempt, bool $transient ): void {
+		if ( $transient && $attempt < self::MAX_ATTEMPTS ) {
+			$this->retry( $order_id, $kind, $ref, $attempt + 1 );
+			return;
 		}
+		do_action( 'aralia_alert', 'mail_failed', 'pedido ' . $order_id . ' ' . substr( preg_replace( '/[^a-z_]/', '', $kind ) ?? '', 0, 12 ) );
 	}
 
 	/**
@@ -201,12 +256,12 @@ final class PaymentMail {
 	 *
 	 * @param \WC_Order $order Pedido.
 	 * @param string    $kind  Tipo.
-	 * @return bool
+	 * @return string `sent` | `permanent` (no se arregla reintentando) | `transient`.
 	 */
-	private function send_email( \WC_Order $order, string $kind ): bool {
+	private function send_email( \WC_Order $order, string $kind ): string {
 		$to = (string) $order->get_billing_email();
-		if ( ! is_email( $to ) ) {
-			return false;
+		if ( ! is_email( $to ) || ! $this->brevo->is_configured() ) {
+			return 'permanent';
 		}
 		$lines = array();
 		foreach ( $order->get_items() as $item ) {
@@ -224,7 +279,10 @@ final class PaymentMail {
 				'cta_url' => $this->cta_url( $order, $kind ),
 			)
 		);
-		return null !== $mail && $this->brevo->send_email( $to, $mail['subject'], $mail['html'], $mail['text'] );
+		if ( null === $mail ) {
+			return 'permanent'; // Plantilla o enlace inválido.
+		}
+		return $this->brevo->send_email( $to, $mail['subject'], $mail['html'], $mail['text'] ) ? 'sent' : 'transient';
 	}
 
 	/**
@@ -260,23 +318,23 @@ final class PaymentMail {
 	 * SMS de «Pago aprobado»: solo con consentimiento `sms` vigente y con enlace de baja (FR-063).
 	 *
 	 * @param \WC_Order $order Pedido.
-	 * @return bool
+	 * @return string `sent` | `skip` (sin consentimiento: no es un fallo) | `failed`.
 	 */
-	private function send_sms( \WC_Order $order ): bool {
+	private function send_sms( \WC_Order $order ): string {
 		$phone = (string) $order->get_billing_phone();
 		if ( null === $this->consents || '' === $phone ) {
-			return false;
+			return 'skip';
 		}
 		try {
 			if ( ! $this->consents->is_active( 'phone', $phone, 'sms' ) ) {
-				return false;
+				return 'skip';
 			}
 		} catch ( \Throwable $e ) {
 			unset( $e );
-			return false; // Celular inválido o sin llaves: sin prueba de consentimiento no hay SMS.
+			return 'skip'; // Celular inválido o sin llaves: sin prueba de consentimiento no hay SMS.
 		}
 		$text = 'Aralía: tu pago del pedido #' . $order->get_order_number() . ' fue aprobado. Baja de SMS: ' . SmsUnsubscribe::url( $order->get_id() );
-		return $this->brevo->send_sms( $phone, $text );
+		return $this->brevo->send_sms( $phone, $text ) ? 'sent' : 'failed';
 	}
 
 	/**
@@ -301,37 +359,72 @@ final class PaymentMail {
 	 * @return bool
 	 */
 	private function is_wompi( \WC_Order $order ): bool {
-		return 0 === strpos( (string) $order->get_payment_method(), 'wompi' );
+		return 'wompi' === (string) $order->get_payment_method();
 	}
 
 	/**
-	 * ¿Ya se envió este correo?
+	 * Reserva atómica del envío: solo una entrega gana (`INSERT IGNORE`); una reserva sin terminar se roba pasado CLAIM_TTL (el proceso murió).
+	 * Una clave ya enviada (`sent`) nunca se vuelve a reservar.
 	 *
-	 * @param \WC_Order $order Pedido.
-	 * @param string    $key   Clave del envío.
+	 * @param int    $order_id Pedido.
+	 * @param string $key      Clave del envío.
 	 * @return bool
 	 */
-	private function was_sent( \WC_Order $order, string $key ): bool {
-		$sent = $order->get_meta( self::META_SENT, true );
-		return is_array( $sent ) && in_array( $key, $sent, true );
+	private function claim( int $order_id, string $key ): bool {
+		global $wpdb;
+		$name  = self::claim_name( $order_id, $key );
+		$value = 'p:' . time();
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, $value ) );
+		$got = 1 === (int) $wpdb->rows_affected;
+		if ( ! $got ) {
+			$held = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+			if ( 0 === strpos( $held, 'p:' ) && time() - (int) substr( $held, 2 ) > self::CLAIM_TTL ) {
+				$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $value, $name, $held ) );
+				$got = 1 === (int) $wpdb->rows_affected;
+			}
+		}
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+		wp_cache_delete( $name, 'options' );
+		return $got;
 	}
 
 	/**
-	 * Marca el envío (sobre el pedido recargado, para no pisar otros cambios).
+	 * Marca el envío como hecho.
 	 *
-	 * @param \WC_Order $order Pedido.
-	 * @param string    $key   Clave del envío.
+	 * @param int    $order_id Pedido.
+	 * @param string $key      Clave del envío.
 	 * @return void
 	 */
-	private function mark_sent( \WC_Order $order, string $key ): void {
-		$fresh = wc_get_order( $order->get_id() );
-		$order = $fresh instanceof \WC_Order ? $fresh : $order;
-		$sent  = $order->get_meta( self::META_SENT, true );
-		$sent  = is_array( $sent ) ? $sent : array();
-		if ( ! in_array( $key, $sent, true ) ) {
-			$sent[] = $key;
-			$order->update_meta_data( self::META_SENT, array_slice( $sent, -60 ) );
-			$order->save();
-		}
+	private function mark_sent( int $order_id, string $key ): void {
+		global $wpdb;
+		$name = self::claim_name( $order_id, $key );
+		$wpdb->update( $wpdb->options, array( 'option_value' => 'sent:' . time() ), array( 'option_name' => $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		wp_cache_delete( $name, 'options' );
+	}
+
+	/**
+	 * Suelta una reserva que no llegó a enviar (para que el reintento la tome).
+	 *
+	 * @param int    $order_id Pedido.
+	 * @param string $key      Clave del envío.
+	 * @return void
+	 */
+	private function release( int $order_id, string $key ): void {
+		global $wpdb;
+		$name = self::claim_name( $order_id, $key );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value LIKE %s", $name, 'p:%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		wp_cache_delete( $name, 'options' );
+	}
+
+	/**
+	 * Nombre de la fila de reserva (acotado: el nombre de una opción admite 191 caracteres).
+	 *
+	 * @param int    $order_id Pedido.
+	 * @param string $key      Clave del envío.
+	 * @return string
+	 */
+	public static function claim_name( int $order_id, string $key ): string {
+		return self::CLAIM_PREFIX . $order_id . '_' . substr( md5( $key ), 0, 16 );
 	}
 }

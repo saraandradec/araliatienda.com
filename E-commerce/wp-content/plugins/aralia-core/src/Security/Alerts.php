@@ -40,6 +40,7 @@ class Alerts {
 			'payment_voided'             => array( self::CRITICAL, null, 0, 'Pago anulado en Wompi sobre un pedido pagado' ),
 			'late_after_reorder'         => array( self::CRITICAL, null, 0, 'Pago tardío en un pedido cancelado al que la clienta ya volvió con «Volver a mi carrito» (puede haber dos pedidos pagados; runbook duplicate-charge)' ),
 			'pending_unconfirmed_at_cap' => array( self::CRITICAL, null, 0, 'Pedido cancelado por el tope de 2 h estando «en proceso» (pista del widget sin evento firmado): revisar en Wompi si el pago fue real' ),
+			'mail_failed'                => array( self::NOTICE, 0, HOUR_IN_SECONDS, 'Un correo o SMS del pedido no se pudo enviar (Brevo caído, sin llave o destinatario inválido); agregada por hora' ),
 			'late_payment'               => array( self::NOTICE, null, 0, 'Pago aprobado tardío en un pedido cancelado de más de 24 h' ),
 			'script_critical'            => array( self::CRITICAL, null, 0, 'Nuevo <script src>, cambio de widget.js o de las cabeceras de seguridad' ),
 			'script_inline'              => array( self::NOTICE, null, 0, 'Cambio en un script inline normalizado (revisar en 48 h)' ),

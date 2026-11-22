@@ -169,7 +169,7 @@ Estados propios declarados como pagados con `woocommerce_order_is_paid_statuses`
 
 ## R-13 · Correo, SMS y lista
 
-**Decisión**: **Brevo** (correo transaccional, SMS, lista). SPF/DKIM/DMARC. Correos: plantillas de WooCommerce sobreescritas + `WC_Email` propios: **Pedido recibido** (al crear el pedido), Pago rechazado con reintento, Empacado con foto, Despachado con guía, Pagado sin stock, Pieza disponible, Reserva vencida (con "Volver a mi carrito"). "Entregado": Sara lo marca en el panel o se marca automáticamente 10 días después de `ara-shipped` si no hay novedad. Verificación de SMS a Colombia en la **fase 1** (si no aplica: WhatsApp Business API del proveedor que Sara elija).
+**Decisión**: **Brevo** (correo transaccional, SMS, lista). SPF/DKIM/DMARC. Correos: **T070 decidió enviarlos directo por Brevo con plantillas propias (`Notifications/Emails/Templates`, sin `WC_Email`)**; plantillas de WooCommerce sobreescritas + `WC_Email` propios solo donde aplique: **Pedido recibido** (al crear el pedido), Pago rechazado con reintento, Empacado con foto, Despachado con guía, Pagado sin stock, Pieza disponible, Reserva vencida (con "Volver a mi carrito"). "Entregado": Sara lo marca en el panel o se marca automáticamente 10 días después de `ara-shipped` si no hay novedad. Verificación de SMS a Colombia en la **fase 1** (si no aplica: WhatsApp Business API del proveedor que Sara elija).
 
 ---
 

@@ -87,7 +87,7 @@ E-commerce/
 │   │   │   ├── Checkout/             # Additional Checkout Fields, regalo, declaraciones, Turnstile en Store API
 │   │   │   ├── Shipping/             # aralia_city_rate + lista DANE
 │   │   │   ├── Orders/               # Estados propios, StateMachine, Expiry (Action Scheduler), stock al crear + liberación de reserva, PartialStock, NoStock resolver, hoja de empaque
-│   │   │   ├── Notifications/        # WC_Email propios, Brevo (correo/SMS), avisos de stock, lista anticipada
+│   │   │   ├── Notifications/        # Brevo directo (correo/SMS) con Emails/Templates (T070, sin WC_Email), PaymentMail, SmsUnsubscribe, avisos de stock, lista anticipada
 │   │   │   ├── Search/ · Analytics/ · Admin/ · Rest/ · Cli/ (setup, catalog, baseline, anonymize, wompi replay/reconcile-report)
 │   │   │   ├── Security/             # CSP por tipo de página, cabeceras, rate limits atómicos, audit log, alertas (R-22)
 │   │   │   ├── Privacy/              # Consentimientos, cifrado PII, derechos de la titular, purgas, anonimización de staging

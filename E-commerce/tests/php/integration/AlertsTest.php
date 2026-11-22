@@ -50,12 +50,12 @@ final class AlertsTest extends SecurityTestCase {
 		foreach ( array( 'nostock', 'blocked_transition', 'checksum_invalid', 'payment_declines', 'deferred_unresolved', 'expiry_late', 'script_critical', 'admin_role_change', 'vulnerability', 'payment_mismatch', 'duplicate_charge', 'payment_voided', 'late_after_reorder', 'pending_unconfirmed_at_cap' ) as $critical ) {
 			$this->assertSame( Alerts::CRITICAL, $m[ $critical ][0], $critical );
 		}
-		foreach ( array( 'script_inline', 'new_device_login', 'backup_failed', 'low_stock', 'late_payment' ) as $notice ) {
+		foreach ( array( 'script_inline', 'new_device_login', 'backup_failed', 'low_stock', 'late_payment', 'mail_failed' ) as $notice ) {
 			$this->assertSame( Alerts::NOTICE, $m[ $notice ][0], $notice );
 		}
 		$this->assertSame( 5, $m['checksum_invalid'][1] );
 		$this->assertSame( 20, $m['payment_declines'][1] );
-		$this->assertCount( 19, $m );
+		$this->assertCount( 20, $m );
 	}
 
 	public function test_a_critical_alert_sends_email_and_sms_and_is_audited(): void {
