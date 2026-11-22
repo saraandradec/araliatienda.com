@@ -160,6 +160,12 @@ final class Plugin {
 		\Aralia\Rest\PaymentAttempt::register();
 		\Aralia\Rest\OrderStatus::register();
 		\Aralia\Rest\OrderAgain::register();
+		\Aralia\Notifications\SmsUnsubscribe::register();
+		// Correos del pago (T070): los ganchos solo encolan; el envío corre en Action Scheduler.
+		( new \Aralia\Notifications\PaymentMail(
+			new \Aralia\Notifications\BrevoClient( null, null, $limiter, $crypto ),
+			null !== $crypto ? new \Aralia\Privacy\Consents( $crypto ) : null
+		) )->register();
 		\Aralia\Rest\OrderAccess::register_cors_guard();
 		// La conciliación inmediata (`aralia_reconcile_order`) la atiende el guard (Reconciler, T063).
 		( new \Aralia\Security\AuditLog( $crypto, $limiter, static fn( string $event, string $ref ) => $alerts->raise( $event, $ref, 'admin_role_change' === $event ) ) )->register_hooks();
