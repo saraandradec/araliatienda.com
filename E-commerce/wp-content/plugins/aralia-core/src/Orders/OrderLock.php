@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Es el mismo candado que usa `Expiry` (opción `aralia_exp_lock_<id>`): el vencimiento, el manejador de eventos, order-pay y
- * `payment-attempt` se excluyen entre sí. No es reentrante: nada de lo que corre dentro vuelve a tomarlo.
+ * `payment-attempt` se excluyen entre sí. No es reentrante: pedirlo dos veces en el mismo proceso lanza `LogicException` (M3); nada de lo que corre dentro vuelve a tomarlo.
  */
 final class OrderLock {
 

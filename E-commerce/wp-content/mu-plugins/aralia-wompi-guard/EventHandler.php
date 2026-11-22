@@ -42,6 +42,20 @@ final class EventHandler {
 	private const REFERENCE = '/^(\d+)-(\d{1,3})$/';
 
 	/**
+	 * Presupuesto (segundos) para verificar cobros de más contra la API; el candado del pedido dura 120 s.
+	 */
+	private const VERIFY_BUDGET = 30;
+
+	/**
+	 * Consultas a la API hechas ANTES de tomar el candado del pedido (contracts/rest-api.md §8d): id de transacción => respuesta, o null si no se
+	 * pudo verificar. `apply()` las usa en lugar de llamar a la API con el candado tomado; lo que falte (ruta de la conciliación, o un cobro
+	 * registrado entre tanto) se consulta en el momento, con el mismo presupuesto.
+	 *
+	 * @var array<string,array<string,mixed>|null>
+	 */
+	private array $prefetched = array();
+
+	/**
 	 * Engancha el manejador.
 	 *
 	 * @return void
@@ -262,6 +276,12 @@ final class EventHandler {
 			return $this->reply( 200, 'mismatch' );
 		}
 
+		// Las consultas a la API de los cobros de más abiertos se hacen ANTES del candado: con él tomado, cada llamada (hasta 8 s) bloquearía el
+		// vencimiento, order-pay y los demás eventos del pedido.
+		if ( 'VOIDED' === $api['status'] ) {
+			$this->prefetch_open_extras( $order, (string) $tx['id'], $client );
+		}
+
 		// 6. Estado: candado del pedido, luego idem_key, luego el cambio (así dos procesos no lo cambian dos veces).
 		if ( ! \Aralia\Orders\OrderLock::acquire( $order->get_id(), self::LOCK_TRIES ) ) {
 			PaymentEvents::update( $id, array( 'action_taken' => 'lock_busy' ) );
@@ -322,6 +342,29 @@ final class EventHandler {
 			if ( $order_id > 0 ) {
 				\Aralia\Orders\OrderLock::release( $order_id );
 			}
+		}
+	}
+
+	/**
+	 * Consulta a la API, SIN candado, los cobros de más abiertos del pedido (los que `apply()` verificaría al anularse la transacción que pagó).
+	 * Lee el pedido sin candado: es solo una lista de candidatos; la decisión se toma bajo el candado con el pedido recargado.
+	 *
+	 * @param \WC_Order    $order  Pedido (puede estar desactualizado).
+	 * @param string       $tx_id  Transacción anulada.
+	 * @param WompiClient  $client Cliente.
+	 * @return void
+	 */
+	private function prefetch_open_extras( \WC_Order $order, string $tx_id, WompiClient $client ): void {
+		$this->prefetched = array();
+		$start            = time();
+		foreach ( \Aralia\Orders\DoubleCharge::for_order( $order ) as $extra ) {
+			if ( ! empty( $extra['resolved_at'] ) || $extra['tx_id'] === $tx_id || $extra['tx_id'] === $order->get_transaction_id() ) {
+				continue;
+			}
+			if ( time() - $start > self::VERIFY_BUDGET ) {
+				return; // Lo que falte lo consulta `apply()` o el reintento.
+			}
+			$this->prefetched[ $extra['tx_id'] ] = $client->transaction( $extra['tx_id'] );
 		}
 	}
 
@@ -497,10 +540,14 @@ final class EventHandler {
 					\Aralia\Orders\DoubleCharge::resolve_in( $order, $extra['tx_id'], 'Es la misma transaccion que el pago del pedido' );
 					continue;
 				}
-				if ( time() - $start > 30 ) {
-					return 'apply_failed'; // El candado dura 120 s: no se sigue consultando; lo que falte se verifica en el reintento.
+				if ( array_key_exists( $extra['tx_id'], $this->prefetched ) ) {
+					$api = $this->prefetched[ $extra['tx_id'] ]; // Ya consultada fuera del candado.
+				} else {
+					if ( time() - $start > self::VERIFY_BUDGET ) {
+						return 'apply_failed'; // El candado dura 120 s: no se sigue consultando; lo que falte se verifica en el reintento.
+					}
+					$api = $client->transaction( $extra['tx_id'] );
 				}
-				$api = $client->transaction( $extra['tx_id'] );
 				if ( null === $api ) {
 					return 'apply_failed'; // No se pudo verificar: sin reembolso ni intercambio a ciegas (los ya resueltos antes quedan resueltos) y Wompi reintenta.
 				}

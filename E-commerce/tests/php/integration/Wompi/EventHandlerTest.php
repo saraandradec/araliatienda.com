@@ -1026,6 +1026,33 @@ final class EventHandlerTest extends DatabaseTestCase {
 		return $o;
 	}
 
+	public function test_the_extra_charges_are_verified_against_the_api_before_the_order_lock_is_taken(): void {
+		$o = $this->paid_with_extras( array( 'TX-2' ) );
+		remove_all_filters( 'pre_http_request' );
+		$held = array();
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, $args, $url ) use ( &$held, $o ) {
+				if ( false !== strpos( (string) $url, 'TX-2' ) ) {
+					$held[] = \Aralia\Orders\Expiry::held_here( $o->get_id() );
+				}
+				return $pre;
+			},
+			5,
+			3
+		);
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_original_swapped', $res['body']['result'] );
+		$this->assertNotEmpty( $held, 'Se consultó el cobro de más' );
+		$this->assertNotContains( true, $held, 'La consulta a la API no se hace con el candado del pedido tomado (§8d)' );
+	}
+
 	public function test_the_swap_picks_only_an_extra_that_is_still_approved_and_falls_back_to_the_refund_when_none_is(): void {
 		$o = $this->paid_with_extras( array( 'TX-2', 'TX-3' ) );
 		remove_all_filters( 'pre_http_request' );

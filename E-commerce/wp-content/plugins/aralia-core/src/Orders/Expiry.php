@@ -318,6 +318,11 @@ final class Expiry {
 	 */
 	public static function lock( int $order_id ): bool {
 		global $wpdb;
+		if ( self::held_here( $order_id ) ) {
+			// El candado NO es reentrante: pedirlo otra vez en el mismo proceso esperaría en vano y quien llama lo tomaría por «ocupado» o «sin
+			// registrar». Es un error de programación (p. ej. un gancho de transición que toma `OrderLock`): se falla en voz alta.
+			throw new \LogicException( 'El candado del pedido ' . (int) $order_id . ' ya lo tiene este proceso (no es reentrante).' );
+		}
 		$key   = 'aralia_exp_lock_' . $order_id;
 		$token = time() . ':' . wp_generate_password( 12, false );
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery
@@ -336,6 +341,16 @@ final class Expiry {
 		}
 		self::forget_cache( $key );
 		return $got;
+	}
+
+	/**
+	 * ¿Este proceso tiene tomado el candado del pedido?
+	 *
+	 * @param int $order_id Pedido.
+	 * @return bool
+	 */
+	public static function held_here( int $order_id ): bool {
+		return isset( self::$tokens[ $order_id ] );
 	}
 
 	/**

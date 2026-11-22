@@ -101,6 +101,9 @@ Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_
 | Vencimiento propio | meta `_ara_expires_at` (UTC; creación + 30 min, extensible hasta + 2 h) | — |
 | Analítica | meta `_ara_ga_client_id`, `_ara_fbp`, `_ara_fbc`, `_ara_purchase_sent` | C |
 | Reembolso/reversión manual | meta `_ara_refund_log` (lista de {tipo: refund_total, refund_partial, reversal; monto, fecha, motivo, ref_wompi, usuario}) | C |
+| Cobros de más (T064) | meta `_ara_double_charges` (lista de {tx_id (saneado `[A-Za-z0-9_.-]`, ≤ 64), at, alerted_at?, resolved_at?, resolution?}; una entrada por transacción, tope 50 que descarta primero las resueltas) | — |
+| Vuelta al carrito (T065) | metas `_ara_cancel_reason` (`order_again` cuando la clienta canceló con «Volver a mi carrito»; evita el correo «Reserva vencida»), `_ara_order_again_at` (último instante de vuelta al carrito) y `_ara_late_after_reorder` (última transacción tardía alertada, saneada) | — |
+| Correos del pago (T070) | sin meta en el pedido: reserva atómica por pedido y tipo en una opción `aralia_mail_<pedido>_<hash>` (`p:<ts>` en curso / `sent:<ts>` enviado); `declined` lleva la referencia del intento | — |
 
 **Máquina de estados (R-05)** — transiciones permitidas (cualquier otra se bloquea, se registra y alerta):
 
@@ -113,6 +116,7 @@ Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_
 | `pending` | `cancelled` | Vencimiento sin APPROVED ni PENDING (o tope de 2 h) | Restaura stock; correo "Reserva vencida" con "Volver a mi carrito" |
 | `pending` | `cancelled` | Clienta: "Volver a mi carrito" tras un rechazo (sin intento PENDING) | Restaura stock; reconstruye el carrito |
 | `cancelled` | `processing` | APPROVED verificado tardío, con stock para todas las líneas | Vuelve a descontar (`wc_reduce_stock_levels`); si el pedido tenía más de 24 h, alerta adicional |
+| `cancelled` | (igual que arriba) | APPROVED tardío con `_ara_order_again_at` presente (la clienta ya volvió al carrito) | Se aplica igual (el pago es real) y se alerta `late_after_reorder`: puede haber DOS pedidos pagados (runbook `duplicate-charge`). **Decisión abierta (M4): retener para revisión manual en lugar de pasar a `processing`** |
 | `cancelled` | `ara-nostock` | APPROVED verificado tardío, sin stock para alguna línea | `Orders/PartialStock`: descuenta lo disponible; `_ara_missing`; alerta + correo |
 | `ara-nostock` | `processing` | Sara: "Resolver pedido → reemplazar" (igual o menor precio) | Descuenta el reemplazo; registra reembolso parcial de la diferencia |
 | `ara-nostock` | `refunded` | Sara: reembolso total registrado | Restaura stock de lo descontado |
@@ -122,11 +126,25 @@ Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_
 | `processing`, `ara-packed`, `ara-shipped`, `completed` | `refunded` | Reembolso total registrado (retracto, defecto, error) | Restaura stock solo si Sara indica que la pieza volvió en buen estado |
 | cualquier pagado | (sin cambio) | Reembolso **parcial** registrado | Entrada en `_ara_refund_log` |
 | `processing`, `ara-nostock`, `ara-packed`, `ara-shipped`, `completed` | `ara-reversed` | Reversión del pago registrada (Ley 1480 art. 51) | Alerta; conciliación |
-| cualquier pagado | (sin cambio) | APPROVED verificado de **otro intento** del mismo pedido | Alerta crítica "posible doble cobro"; runbook `duplicate-charge` |
-| `processing`, `ara-packed` | `refunded` | Evento VOIDED válido (anulación hecha por Sara en Wompi) | Alerta; registro automático en `_ara_refund_log` |
+| cualquier pagado | (sin cambio) | APPROVED verificado de **otro intento** (o de otra transacción de la misma referencia) del mismo pedido | `DoubleCharge::record` (resultado `double_charge`): entrada en `_ara_double_charges`, nota y alerta crítica `duplicate_charge` UNA vez por transacción; runbook `duplicate-charge` |
+| `processing`, `ara-packed` | `refunded` | Evento VOIDED válido de la transacción que pagó, sin otro cobro aprobado (anulación hecha por Sara en Wompi) | Alerta; registro automático en `_ara_refund_log` (`voided_refunded`) |
+| cualquier pagado | (sin cambio) | Evento VOIDED válido de una transacción que NO pagó el pedido | Nota (`voided_other_attempt`); si estaba en `_ara_double_charges` se marca resuelta (`voided_extra`) |
+| cualquier pagado | (sin cambio; cambia `transaction_id`) | Evento VOIDED de la transacción que pagó mientras otro cobro de más SIGUE aprobado en la API (verificado: estado, monto, moneda y referencia) | La otra pasa a ser el pago del pedido (`voided_original_swapped`); alerta `payment_voided`. Las consultas a la API se hacen ANTES del candado (§8d); si no se puede verificar, `apply_failed` y Wompi reintenta |
 | `processing` o posterior | `cancelled` / `pending` | Evento DECLINED / ERROR posterior | **Bloqueada** + alerta (no hay retroceso) |
 
 Estados "pagados" para WooCommerce: `processing`, `ara-nostock`, `ara-packed`, `ara-shipped`, `completed` (R-05).
+
+### Ganchos de dominio del pedido y candado
+| Gancho | Argumentos | Lo emite | Lo consume |
+|--------|-----------|----------|-----------|
+| `aralia_alert` | (evento de la matriz, referencia ≤ 80) | todo el código de pedidos y pagos | `Plugin` → `Alerts::raise`; si falla, `aralia_alert_failed` (mismos argumentos) |
+| `aralia_payment_declined` | (order_id, reference) | guard (`EventHandler`), con el candado del pedido tomado | `PaymentMail` (correo «Pago rechazado») |
+| `aralia_order_expired` | (order_id) | `Expiry`, tras cancelar | `PaymentMail` (correo «Reserva vencida», salvo `_ara_cancel_reason = order_again`) |
+| `aralia_order_nostock` | (order_id, faltantes) | `PartialStock` | T132 («Pagado sin stock») |
+| `aralia_blocked_transition` | (order_id, desde, hacia) | `StateMachine`, guard, `PartialStock` | alerta `blocked_transition` |
+| `aralia_send_order_mail` | (order_id, tipo, referencia, intento) | `PaymentMail` (Action Scheduler, grupo `aralia`) | `PaymentMail::deliver` |
+
+**Regla del candado (M3)**: el candado por pedido (`OrderLock`/`Expiry::lock`, opción `aralia_exp_lock_<id>`) NO es reentrante. Pedirlo dos veces en el mismo proceso lanza `LogicException` (antes esperaba 1 s y devolvía «ocupado»). Los ganchos que corren con el candado tomado (los tres primeros de la tabla y las transiciones de estado) solo pueden encolar (Action Scheduler): ni `OrderLock` ni HTTP síncrono.
 
 ### Reserva de stock
 Descuento al crear el pedido y devolución al cancelarlo, con vencimiento propio por pedido (R-06). La reserva nativa de `wc_reserved_stock` solo protege la carrera durante el checkout.
