@@ -94,6 +94,12 @@ final class PublishRule {
 					break;
 				}
 			}
+			foreach ( $variations as $v ) {
+				if ( array_key_exists( 'has_tone', $v ) && ! $v['has_tone'] ) {
+					$missing[] = 'variacion_sin_tono'; // Una variación «cualquier tono» no se puede comprar (`ToneRules`): no se publica.
+					break;
+				}
+			}
 		} elseif ( ! empty( $facts['has_color'] ) && empty( $facts['has_swatch'] ) ) {
 			$missing[] = 'swatch';
 		}
@@ -138,13 +144,14 @@ final class PublishRule {
 			$variations[] = array(
 				// El swatch REAL: el de la variación o el de su familia de tono. La foto heredada del padre NO cuenta (FR-066).
 				'has_swatch'    => (bool) ( (int) get_post_meta( $child_id, '_ara_swatch_id', true ) || $tone_swatch ),
+				'has_tone'      => $tone instanceof \WP_Term,
 				'manages_stock' => (bool) $child->get_manage_stock(),
 				'stock'         => (int) $child->get_stock_quantity(),
 			);
 		}
 		return array(
 			'has_image'      => (bool) $product->get_image_id(),
-			'tone_dependent' => (bool) get_post_meta( $id, '_ara_tone_dependent', true ),
+			'tone_dependent' => \Aralia\Tone\ToneRules::is_tone_dependent( $id ), // La misma definición que el carrito.
 			'has_color'      => (bool) wp_get_post_terms( $id, 'pa_color', array( 'fields' => 'ids' ) ),
 			'has_swatch'     => (bool) get_post_meta( $id, '_ara_swatch_id', true ),
 			'manages_stock'  => (bool) $product->get_manage_stock(),
@@ -263,6 +270,7 @@ final class PublishRule {
 		'foto'                => 'falta la foto',
 		'variaciones'         => 'depende del tono pero no tiene variaciones',
 		'swatch_variacion'    => 'alguna variación no tiene swatch',
+		'variacion_sin_tono'  => 'alguna variación no tiene tono (no se podría comprar)',
 		'swatch'              => 'falta el swatch',
 		'stock_no_gestionado' => 'el stock no está gestionado',
 		'sin_stock'           => 'no hay stock',

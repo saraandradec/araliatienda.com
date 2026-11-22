@@ -172,6 +172,7 @@ class SampleCatalog {
 		$attribute->set_variation( true );
 		$product->set_attributes( array( $attribute ) );
 		$product->update_meta_data( self::MARKER, '1' );
+		$product->update_meta_data( '_ara_tone_dependent', '1' ); // Es variable por tono: depende del tono (FR-019).
 		$parent_id = $product->save();
 
 		foreach ( $tones as $i => $tone ) {

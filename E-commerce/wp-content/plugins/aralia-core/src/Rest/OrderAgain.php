@@ -302,6 +302,14 @@ final class OrderAgain {
 					);
 					continue;
 				}
+				if ( \Aralia\Tone\ToneRules::REQUIRED === \Aralia\Tone\ToneRules::evaluate( \Aralia\Tone\ToneRules::facts_for( $product ) ) ) {
+					// `WC_Cart::add_to_cart` NO dispara la validación de agregar: la regla del tono se aplica aquí (la variación perdió su tono o es «cualquiera»).
+					$skipped[] = array(
+						'product_id' => (int) $line->get_product_id(),
+						'reason'     => 'tone_required',
+					);
+					continue;
+				}
 				$wanted = $qty;
 				if ( $product->managing_stock() && ! $product->backorders_allowed() ) {
 					$qty = min( $qty, max( 0, (int) $product->get_stock_quantity() ) );

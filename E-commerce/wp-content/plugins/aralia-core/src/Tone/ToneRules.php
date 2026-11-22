@@ -31,48 +31,71 @@ final class ToneRules {
 	}
 
 	/**
+	 * ¿La pieza depende del tono? Única definición: la usan el carrito y `PublishRule`. Verdadero con `true`, `1`, `'1'`, `'yes'`, `'true'` y `'on'`
+	 * (sin distinguir mayúsculas); cualquier otra cosa, incluido el vacío, es falso.
+	 *
+	 * @param int $product_id Producto (el padre si es variable).
+	 * @return bool
+	 */
+	public static function is_tone_dependent( int $product_id ): bool {
+		return $product_id > 0 && self::truthy( get_post_meta( $product_id, '_ara_tone_dependent', true ) );
+	}
+
+	/**
 	 * Hechos de una pieza (un producto o una variación ya resuelta).
 	 *
 	 * @param \WC_Product $product Producto o variación.
 	 * @return array{tone_dependent:bool,has_tone:bool}
 	 */
 	public static function facts_for( \WC_Product $product ): array {
-		$parent_id = $product->is_type( 'variation' ) ? $product->get_parent_id() : $product->get_id();
+		$is_variation = $product->is_type( 'variation' );
+		$dependent    = self::is_tone_dependent( $is_variation ? $product->get_parent_id() : $product->get_id() );
 		return array(
-			'tone_dependent' => self::truthy( get_post_meta( $parent_id, '_ara_tone_dependent', true ) ),
-			'has_tone'       => $product->is_type( 'variation' ) && self::variation_has_tone( $product->get_id() ),
+			'tone_dependent' => $dependent,
+			'has_tone'       => $dependent && $is_variation && self::variation_has_tone( $product->get_id() ), // Sin leer nada más si la pieza no depende del tono.
 		);
 	}
 
 	/**
 	 * Hechos a partir de los ids que llegan al agregar al carrito (`product_id`, `variation_id`).
 	 *
-	 * @param int $product_id   Producto (puede ser el padre variable).
+	 * Algunas entradas de WooCommerce (`?add-to-cart=` y `wc-ajax=add_to_cart`) llaman al filtro con el id de una VARIACIÓN como `product_id` y sin
+	 * `variation_id`: se resuelve a su padre y a ella misma.
+	 *
+	 * @param int $product_id   Producto (puede ser el padre variable o, en esas entradas, una variación).
 	 * @param int $variation_id Variación elegida (0 si ninguna).
 	 * @return array{tone_dependent:bool,has_tone:bool}
 	 */
 	public static function facts_for_ids( int $product_id, int $variation_id ): array {
-		$parent = $product_id;
+		if ( $product_id > 0 && 0 === $variation_id && 'product_variation' === get_post_type( $product_id ) ) {
+			$variation_id = $product_id;
+			$product_id   = (int) wp_get_post_parent_id( $variation_id );
+		}
+		$dependent = self::is_tone_dependent( $product_id );
+		if ( ! $dependent ) {
+			return array(
+				'tone_dependent' => false,
+				'has_tone'       => false,
+			);
+		}
 		if ( $variation_id > 0 ) {
-			$variation = wc_get_product( $variation_id );
 			// Una variación que no es del producto indicado no sirve de «tono» (no se puede colar el tono de otra pieza).
-			if ( ! $variation instanceof \WC_Product_Variation || $variation->get_parent_id() !== $product_id ) {
-				$variation_id = 0;
-			}
+			$variation_id = (int) wp_get_post_parent_id( $variation_id ) === $product_id && 'product_variation' === get_post_type( $variation_id ) ? $variation_id : 0;
 		}
 		return array(
-			'tone_dependent' => self::truthy( get_post_meta( $parent, '_ara_tone_dependent', true ) ),
+			'tone_dependent' => true,
 			'has_tone'       => $variation_id > 0 && self::variation_has_tone( $variation_id ),
 		);
 	}
 
 	/**
-	 * ¿La variación tiene un tono válido (un término existente de `pa_tono`)?
+	 * ¿La variación tiene un tono válido (un término existente de `pa_tono`)? «Cualquier tono» (meta vacía) NO cuenta: el diseño es una variación por
+	 * tono. Lo usa también `PublishRule` para no dejar publicar una variación sin tono.
 	 *
 	 * @param int $variation_id Variación.
 	 * @return bool
 	 */
-	private static function variation_has_tone( int $variation_id ): bool {
+	public static function variation_has_tone( int $variation_id ): bool {
 		$slug = (string) get_post_meta( $variation_id, 'attribute_pa_tono', true ); // El dato guardado: `get_attributes()` filtra por los atributos del padre.
 		return '' !== $slug && taxonomy_exists( 'pa_tono' ) && false !== get_term_by( 'slug', $slug, 'pa_tono' );
 	}
@@ -84,6 +107,6 @@ final class ToneRules {
 	 * @return bool
 	 */
 	private static function truthy( $value ): bool {
-		return in_array( $value, array( true, 1, '1', 'true', 'yes' ), true );
+		return true === $value || 1 === $value || ( is_string( $value ) && in_array( strtolower( trim( $value ) ), array( '1', 'true', 'yes', 'on' ), true ) );
 	}
 }

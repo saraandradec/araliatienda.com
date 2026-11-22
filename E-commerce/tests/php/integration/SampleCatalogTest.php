@@ -56,5 +56,6 @@ final class SampleCatalogTest extends IsolatedTestCase {
 		$product = wc_get_product( wc_get_product_id_by_sku( 'SAMPLE-PIE-1' ) );
 		$this->assertInstanceOf( \WC_Product_Variable::class, $product );
 		$this->assertCount( 3, $product->get_children() );
+		$this->assertTrue( \Aralia\Tone\ToneRules::is_tone_dependent( $product->get_id() ), 'La pieza de Piel de ejemplo depende del tono: sin eso el E2E de SC-003 no la prueba' );
 	}
 }
