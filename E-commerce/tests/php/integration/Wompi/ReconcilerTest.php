@@ -45,6 +45,13 @@ final class ReconcilerTest extends IsolatedTestCase {
 		update_option( 'woocommerce_currency', 'COP' );
 		remove_all_actions( 'aralia_alert' );
 		remove_all_filters( 'pre_http_request' );
+		// Pedidos de Wompi que otras pruebas hayan dejado pendientes entrarían en los barridos y falsearían los conteos.
+		foreach ( (array) wc_get_orders( array( 'payment_method' => 'wompi', 'status' => array( 'pending', 'cancelled' ), 'limit' => -1, 'return' => 'ids' ) ) as $stale ) {
+			$old = wc_get_order( $stale );
+			if ( $old ) {
+				$old->delete( true );
+			}
+		}
 		delete_transient( 'aralia_wompi_recon_alert' );
 		$this->alerts = array();
 		add_action(
@@ -329,7 +336,7 @@ final class ReconcilerTest extends IsolatedTestCase {
 	}
 
 	public function test_a_failing_order_does_not_block_the_sweep_for_the_rest_and_a_server_error_alerts_once(): void {
-		$b = $this->order( array( array( 'n' => 1, 'status' => 'APPROVED', 'transaction_id' => 'TX-SIGNED', 'at' => gmdate( 'c' ) ) ) );
+		$b = $this->order( array( array( 'n' => 1, 'status' => 'APPROVED', 'transaction_id' => 'TX-SIGNED', 'at' => gmdate( 'c' ) ) ), 120 );
 		$a = $this->order( array( array( 'n' => 1, 'status' => 'OPENED', 'at' => gmdate( 'c' ) ) ) ); // El más reciente: va primero y su búsqueda por referencia falla.
 		WompiFixtures::mock_by_reference( array( $a->get_id() . '-1' => 401 ) );
 		WompiFixtures::mock_api( array( 'TX-SIGNED' => array( 'APPROVED', 3500000, 'COP', $b->get_id() . '-1' ) ) );
@@ -406,7 +413,7 @@ final class ReconcilerTest extends IsolatedTestCase {
 	}
 
 	public function test_a_blocked_reference_search_skips_only_the_reference_level_for_the_rest_of_the_sweep(): void {
-		$b = $this->order( array( array( 'n' => 1, 'status' => 'OPENED', 'at' => gmdate( 'c' ) ) ) );
+		$b = $this->order( array( array( 'n' => 1, 'status' => 'OPENED', 'at' => gmdate( 'c' ) ) ), 120 );
 		$a = $this->order( array( array( 'n' => 1, 'status' => 'OPENED', 'at' => gmdate( 'c' ) ) ) );
 		WompiFixtures::mock_by_reference( array( $a->get_id() . '-1' => 401, $b->get_id() . '-1' => array( $this->tx( $b, 'TX-X', 'APPROVED' ) ) ) );
 		Reconciler::sweep();
@@ -415,18 +422,20 @@ final class ReconcilerTest extends IsolatedTestCase {
 	}
 
 	public function test_an_http_error_on_one_signed_id_does_not_stop_the_next_order_but_a_429_opens_the_breaker(): void {
-		$b = $this->order( array( array( 'n' => 1, 'status' => 'APPROVED', 'transaction_id' => 'TX-GOOD', 'at' => gmdate( 'c' ) ) ) );
+		$b = $this->order( array( array( 'n' => 1, 'status' => 'APPROVED', 'transaction_id' => 'TX-GOOD', 'at' => gmdate( 'c' ) ) ), 180 );
 		$a = $this->order( array( array( 'n' => 1, 'status' => 'PENDING', 'transaction_id' => 'TX-422', 'at' => gmdate( 'c' ) ) ) );
 		WompiFixtures::mock_api( array( 'TX-422' => 422, 'TX-GOOD' => array( 'APPROVED', 3500000, 'COP', $b->get_id() . '-1' ) ) );
 		Reconciler::sweep();
 		$this->assertSame( 'processing', StateMachine::stored_status( $b->get_id() ), 'Un error propio de un id no frena a los demás' );
 
 		remove_all_filters( 'pre_http_request' );
-		$c = $this->order( array( array( 'n' => 1, 'status' => 'PENDING', 'transaction_id' => 'TX-OK2', 'at' => gmdate( 'c' ) ) ) );
+		$c = $this->order( array( array( 'n' => 1, 'status' => 'PENDING', 'transaction_id' => 'TX-OK2', 'at' => gmdate( 'c' ) ) ), 120 );
 		$d = $this->order( array( array( 'n' => 1, 'status' => 'PENDING', 'transaction_id' => 'TX-429', 'at' => gmdate( 'c' ) ) ) ); // El más reciente: va primero.
 		WompiFixtures::mock_api( array( 'TX-429' => 429, 'TX-OK2' => array( 'PENDING', 3500000, 'COP', $c->get_id() . '-1' ) ) );
 		Reconciler::sweep();
-		$this->assertCount( 1, WompiFixtures::$requests, '429: fallo global, se corta el barrido' );
+		$urls = implode( ' ', array_column( WompiFixtures::$requests, 'url' ) );
+		$this->assertStringContainsString( 'TX-429', $urls );
+		$this->assertStringNotContainsString( 'TX-OK2', $urls, '429: fallo global, se corta el barrido antes de los demás' );
 		unset( $d );
 	}
 

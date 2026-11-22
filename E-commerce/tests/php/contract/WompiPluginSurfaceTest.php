@@ -59,6 +59,7 @@ final class WompiPluginSurfaceTest extends TestCase {
 		'wp-content/plugins/aralia-core/src/Orders/PartialStock.php',
 		'wp-content/plugins/aralia-core/src/Orders/StateMachine.php',
 		'wp-content/plugins/aralia-core/src/Orders/StockOnCreate.php',
+		'wp-content/plugins/aralia-core/src/Rest/OrderAgain.php', // T065: cancela un pending rechazado (actor sistema, por la máquina de estados, bajo el candado).
 	);
 
 	private const PRODUCT_STATUS_WRITERS = array(

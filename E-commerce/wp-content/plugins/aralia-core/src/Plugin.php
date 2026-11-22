@@ -130,11 +130,24 @@ final class Plugin {
 		// Las alertas de identidad (admin_role_change) se entregan ya, sin cola: quien tenga una sesión robada podría borrar la acción pendiente.
 		$alerts = new \Aralia\Security\Alerts( $limiter, $crypto, new \Aralia\Notifications\BrevoClient( null, null, $limiter, $crypto ) );
 		$alerts->register();
-		// Canal único para levantar alertas desde el código de pedidos y pagos: do_action( 'aralia_alert', evento, referencia ).
+		// Canal único para levantar alertas desde el código de pedidos y pagos: el gancho aralia_alert con (evento, referencia).
 		add_action(
 			'aralia_alert',
 			static function ( $event, $ref = '' ) use ( $alerts ): void {
-				$alerts->raise( (string) $event, (string) $ref );
+				try {
+					$alerts->raise( (string) $event, (string) $ref );
+				} catch ( \Throwable $e ) {
+					// Una alerta mal escrita (evento fuera de la matriz) o un canal caído NUNCA debe impedir el cambio de estado de un pago que la
+					// emite: se registra (sin datos del pedido) y se levanta la alerta general de pagos.
+					error_log( '[aralia] alerta no entregada: ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+					if ( 'payment_mismatch' !== (string) $event ) {
+						try {
+							$alerts->raise( 'payment_mismatch', 'alerta no entregada: ' . substr( (string) $event, 0, 40 ) );
+						} catch ( \Throwable $e2 ) {
+							unset( $e2 );
+						}
+					}
+				}
 			},
 			10,
 			2
@@ -145,6 +158,7 @@ final class Plugin {
 		\Aralia\Orders\Expiry::register();
 		\Aralia\Rest\PaymentAttempt::register();
 		\Aralia\Rest\OrderStatus::register();
+		\Aralia\Rest\OrderAgain::register();
 		\Aralia\Rest\OrderAccess::register_cors_guard();
 		// La conciliación inmediata (`aralia_reconcile_order`) la atiende el guard (Reconciler, T063).
 		( new \Aralia\Security\AuditLog( $crypto, $limiter, static fn( string $event, string $ref ) => $alerts->raise( $event, $ref, 'admin_role_change' === $event ) ) )->register_hooks();

@@ -47,7 +47,7 @@ final class AlertsTest extends SecurityTestCase {
 
 	public function test_the_matrix_matches_r_22(): void {
 		$m = Alerts::matrix();
-		foreach ( array( 'nostock', 'blocked_transition', 'checksum_invalid', 'payment_declines', 'deferred_unresolved', 'expiry_late', 'script_critical', 'admin_role_change', 'vulnerability', 'payment_mismatch', 'duplicate_charge', 'payment_voided' ) as $critical ) {
+		foreach ( array( 'nostock', 'blocked_transition', 'checksum_invalid', 'payment_declines', 'deferred_unresolved', 'expiry_late', 'script_critical', 'admin_role_change', 'vulnerability', 'payment_mismatch', 'duplicate_charge', 'payment_voided', 'late_after_reorder', 'pending_unconfirmed_at_cap' ) as $critical ) {
 			$this->assertSame( Alerts::CRITICAL, $m[ $critical ][0], $critical );
 		}
 		foreach ( array( 'script_inline', 'new_device_login', 'backup_failed', 'low_stock', 'late_payment' ) as $notice ) {
@@ -55,7 +55,7 @@ final class AlertsTest extends SecurityTestCase {
 		}
 		$this->assertSame( 5, $m['checksum_invalid'][1] );
 		$this->assertSame( 20, $m['payment_declines'][1] );
-		$this->assertCount( 17, $m );
+		$this->assertCount( 19, $m );
 	}
 
 	public function test_a_critical_alert_sends_email_and_sms_and_is_audited(): void {
@@ -216,5 +216,40 @@ final class AlertsTest extends SecurityTestCase {
 		$alerts      = new Alerts( new RateLimiter(), $this->crypto(), $brevo, static fn() => 123 );
 		$this->assertTrue( $alerts->raise( 'nostock', 'con cola' ) );
 		$this->assertSame( array(), $this->calls );
+	}
+
+	public function test_every_alert_the_code_emits_exists_in_the_matrix_and_a_bad_one_never_breaks_the_caller(): void {
+		$root    = dirname( __DIR__, 3 );
+		$matrix  = Alerts::matrix();
+		$missing = array();
+		$dynamic = array();
+		$found   = 0;
+		$it      = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/wp-content/plugins/aralia-core/src', \FilesystemIterator::SKIP_DOTS ) );
+		$files   = iterator_to_array( $it );
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/wp-content/mu-plugins', \FilesystemIterator::SKIP_DOTS ) ) as $f ) {
+			$files[] = $f;
+		}
+		foreach ( $files as $file ) {
+			if ( 'php' !== $file->getExtension() ) {
+				continue;
+			}
+			$code = (string) file_get_contents( $file->getPathname() );
+			if ( preg_match( "/do_action\\(\\s*'aralia_alert'\\s*,\\s*[^'\\s]/", $code ) ) {
+				$dynamic[] = basename( $file->getPathname() );
+			}
+			if ( preg_match_all( "/do_action\\(\\s*'aralia_alert',\\s*'([a-z0-9_]+)'/", $code, $m ) ) {
+				foreach ( $m[1] as $event ) {
+					++$found;
+					if ( ! isset( $matrix[ $event ] ) ) {
+						$missing[] = $event . ' (' . basename( $file->getPathname() ) . ')';
+					}
+				}
+			}
+		}
+		$this->assertGreaterThan( 20, $found, 'El escaneo debe encontrar las alertas del código (si el patrón deja de coincidir, la prueba no protege nada)' );
+		$this->assertSame( array(), $dynamic, 'Un evento de alerta emitido con una variable no se puede comprobar contra la matriz: usar un literal' );
+		$this->assertSame( array(), $missing, 'Un evento de alerta fuera de la matriz lanzaría una excepción en pleno cambio de estado de un pago' );
+		do_action( 'aralia_alert', 'evento_que_no_existe', 'pedido 1' ); // No lanza.
+		$this->assertTrue( true );
 	}
 }

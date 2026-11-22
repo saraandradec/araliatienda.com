@@ -427,8 +427,7 @@ final class EventHandler {
 					return 'duplicate_ignored';
 				}
 				$this->note_transaction( $order, $reference, $tx_id, $status );
-				do_action( 'aralia_alert', 'duplicate_charge', 'pedido ' . $order->get_id() );
-				do_action( 'aralia_double_charge', $order->get_id(), $tx_id );
+				\Aralia\Orders\DoubleCharge::record( $order, $tx_id ); // Con el candado ya tomado: constancia, nota y UNA alerta por transacción.
 				return 'double_charge';
 			}
 			if ( 'pending' === $stored ) {
@@ -443,6 +442,11 @@ final class EventHandler {
 			}
 			if ( 'cancelled' === $stored ) {
 				$this->note_transaction( $order, $reference, $tx_id, $status );
+				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) && (string) $order->get_meta( '_ara_late_after_reorder', true ) !== $tx_id ) {
+					$order->add_order_note( 'Pago tardío (transacción ' . substr( $tx_id, 0, 64 ) . ') en un pedido al que la clienta ya había vuelto con «Volver a mi carrito»: puede haber dos pedidos pagados. Ver runbook duplicate-charge.' );
+					$order->update_meta_data( '_ara_late_after_reorder', $tx_id );
+					do_action( 'aralia_alert', 'late_after_reorder', 'pedido ' . $order->get_id() ); // La clienta ya volvió a su carrito: puede haber DOS pedidos pagados.
+				}
 				$created = $order->get_date_created() ? $order->get_date_created()->getTimestamp() : time();
 				if ( time() - $created > DAY_IN_SECONDS ) {
 					do_action( 'aralia_alert', 'late_payment', 'pedido ' . $order->get_id() );
@@ -469,6 +473,55 @@ final class EventHandler {
 			return 'pending_recorded';
 		}
 
+		if ( 'VOIDED' === $status && $paid && '' !== (string) $order->get_transaction_id() && ! $this->already_applied( $order, $tx_id ) ) {
+			// Anulación de una transacción que NO es la que pagó el pedido (se conoce la que pagó) (p. ej. el cobro de más que Sara devolvió en Wompi): el pedido sigue pagado.
+			$this->note_transaction( $order, $reference, $tx_id, $status );
+			if ( \Aralia\Orders\DoubleCharge::is_extra( $order, $tx_id ) ) {
+				\Aralia\Orders\DoubleCharge::resolve_in( $order, $tx_id, 'Anulada en Wompi (evento VOIDED verificado)' );
+				return 'voided_extra';
+			}
+			return 'voided_other_attempt';
+		}
+		if ( 'VOIDED' === $status && $paid && '' !== (string) $order->get_transaction_id() && $this->already_applied( $order, $tx_id ) && \Aralia\Orders\DoubleCharge::has_open( $order ) ) {
+			// Se anuló la transacción que pagó el pedido mientras hay cobros de más abiertos: si ALGUNO sigue aprobado en Wompi, la clienta sí pagó
+			// (con esa) y el pedido no se reembolsa. Cada candidato se VERIFICA contra la API (no basta con que estuviera aprobado al registrarlo).
+			$this->note_transaction( $order, $reference, $tx_id, $status );
+			$client = new WompiClient();
+			$expect = (int) round( (float) $order->get_total() * 100 );
+			$start  = time();
+			foreach ( \Aralia\Orders\DoubleCharge::for_order( $order ) as $extra ) {
+				if ( ! empty( $extra['resolved_at'] ) ) {
+					continue;
+				}
+				if ( $extra['tx_id'] === $tx_id || $extra['tx_id'] === $order->get_transaction_id() ) {
+					\Aralia\Orders\DoubleCharge::resolve_in( $order, $extra['tx_id'], 'Es la misma transaccion que el pago del pedido' );
+					continue;
+				}
+				if ( time() - $start > 60 ) {
+					return 'apply_failed'; // El candado dura 120 s: no se sigue consultando; lo que falte se verifica en el reintento.
+				}
+				$api = $client->transaction( $extra['tx_id'] );
+				if ( null === $api ) {
+					return 'apply_failed'; // No se pudo verificar: sin reembolso ni intercambio a ciegas (los ya resueltos antes quedan resueltos) y Wompi reintenta.
+				}
+				if ( 'APPROVED' !== $api['status'] || $api['amount_in_cents'] !== $expect || 'COP' !== $api['currency'] || 0 !== strpos( $api['reference'], $order->get_id() . '-' ) ) {
+					\Aralia\Orders\DoubleCharge::resolve_in( $order, $extra['tx_id'], 'Ya no figura aprobada en Wompi' );
+					continue;
+				}
+				$new_tx = $extra['tx_id'];
+				StateMachine::run_as(
+					StateMachine::PAYMENT,
+					static function () use ( $order, $new_tx ): void {
+						$order->set_transaction_id( $new_tx );
+						$order->save();
+					}
+				);
+				\Aralia\Orders\DoubleCharge::resolve_in( $order, $new_tx, 'La transaccion original fue anulada: esta queda como el pago del pedido' );
+				do_action( 'aralia_alert', 'payment_voided', 'pedido ' . $order->get_id() . ' la original y queda otra aprobada' );
+				return 'voided_original_swapped';
+			}
+			// Ninguna otra sigue aprobada: la anulada era el único pago y sigue la rama normal (reembolso).
+		}
 		if ( 'VOIDED' === $status && $paid ) {
 			$this->note_transaction( $order, $reference, $tx_id, $status );
 			if ( in_array( $stored, array( 'processing', 'ara-packed' ), true ) ) {

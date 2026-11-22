@@ -331,7 +331,53 @@ final class EventHandlerTest extends DatabaseTestCase {
 		$res = $this->send( WompiFixtures::event( $this->ref( $o, 2 ), 'TX-2', 'APPROVED', $this->cents() ) );
 		$this->assertSame( 'double_charge', $res['body']['result'] );
 		$this->assertSame( 'processing', $this->status( $o ) );
+		$this->assertCount( 1, array_filter( array_column( $this->alerts, 0 ), static fn( $a ) => 'duplicate_charge' === $a ), 'Una sola alerta' );
 		$this->assertContains( 'duplicate_charge', array_column( $this->alerts, 0 ) );
+		// Con el candado del guard ya tomado, el cobro de más SÍ queda registrado (meta y nota), sin esperas.
+		$fresh = wc_get_order( $o->get_id() );
+		$this->assertCount( 1, \Aralia\Orders\DoubleCharge::for_order( $fresh ) );
+		$this->assertTrue( \Aralia\Orders\DoubleCharge::is_extra( $fresh, 'TX-2' ) );
+		$notes = array_map( static fn( $n ) => $n->content, wc_get_order_notes( array( 'order_id' => $o->get_id() ) ) );
+		$this->assertNotEmpty( array_filter( $notes, static fn( $c ) => str_contains( $c, 'Posible doble cobro' ) ) );
+		// El mismo cobro por una segunda entrega (reintento de Wompi) no duplica ni la entrada ni la alerta.
+		$before = count( $this->alerts );
+		$t0     = microtime( true );
+		$this->send( WompiFixtures::event( $this->ref( $o, 2 ), 'TX-2', 'APPROVED', $this->cents() ) );
+		$this->assertLessThan( 1.0, microtime( true ) - $t0, 'Sin esperar un candado que ya se tiene' );
+		$this->assertCount( 1, \Aralia\Orders\DoubleCharge::for_order( wc_get_order( $o->get_id() ) ) );
+		$this->assertSame( $before, count( $this->alerts ) );
+	}
+
+	public function test_voiding_the_extra_transaction_resolves_the_double_charge_and_never_refunds_the_paid_order(): void {
+		$o   = $this->order();
+		$a   = $o->get_meta( '_ara_attempts', true );
+		$a[] = array( 'n' => 2, 'reference' => $this->ref( $o, 2 ), 'status' => 'CREATED' );
+		$o->update_meta_data( '_ara_attempts', $a );
+		$o->save();
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+			)
+		);
+		$this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'APPROVED', $this->cents() ) );
+		$this->send( WompiFixtures::event( $this->ref( $o, 2 ), 'TX-2', 'APPROVED', $this->cents() ) );
+		// Sara devuelve la transacción de más en Wompi: llega su VOIDED firmado.
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api( array( 'TX-2' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 2 ) ) ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 2 ), 'TX-2', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_extra', $res['body']['result'] );
+		$this->assertSame( 'processing', $this->status( $o ), 'El pedido sigue pagado: no pasa a reembolsado' );
+		$fresh = wc_get_order( $o->get_id() );
+		$this->assertFalse( \Aralia\Orders\DoubleCharge::has_open( $fresh ), 'Queda resuelto' );
+		$this->assertEmpty( $fresh->get_meta( '_ara_refund_log', true ) );
+
+		// La anulación de otro intento que nunca cobró (ni está registrada) tampoco reembolsa.
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api( array( 'TX-7' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ) ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-7', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_other_attempt', $res['body']['result'] );
+		$this->assertSame( 'processing', $this->status( $o ) );
 	}
 
 	public function test_voided_event_refunds_a_paid_order_but_not_a_shipped_one(): void {
@@ -888,5 +934,143 @@ final class EventHandlerTest extends DatabaseTestCase {
 		$this->assertStringContainsString( 'RuntimeException', $log );
 		$this->assertStringNotContainsString( 'ana@example.com', $log );
 		delete_transient( 'aralia_wompi_error_alert' );
+	}
+
+	public function test_a_late_payment_on_an_order_the_customer_already_reopened_is_applied_and_alerted_with_the_real_matrix(): void {
+		$o = $this->order();
+		$f = \Aralia\Orders\OrderStore::fresh( $o->get_id() );
+		$f->update_meta_data( '_ara_order_again_at', gmdate( 'c' ) );
+		$f->save();
+		\Aralia\Orders\StateMachine::run_as(
+			\Aralia\Orders\StateMachine::SYSTEM,
+			static function () use ( $f ): void {
+				$f->update_status( 'cancelled' );
+			}
+		);
+		// Con el oyente REAL de Alerts (no el de la prueba): una alerta fuera de la matriz lanzaría y el pago no se aplicaría.
+		remove_all_actions( 'aralia_alert' );
+		add_action(
+			'aralia_alert',
+			static function ( $event, $ref = '' ): void {
+				( new \Aralia\Security\Alerts( new \Aralia\Security\RateLimiter(), null, new \Aralia\Notifications\BrevoClient( null, null, new \Aralia\Security\RateLimiter(), null ) ) )->raise( (string) $event, (string) $ref, false );
+			},
+			10,
+			2
+		);
+		$captured = array();
+		add_action(
+			'aralia_alert',
+			static function ( $event ) use ( &$captured ): void {
+				$captured[] = $event;
+			}
+		);
+		WompiFixtures::mock_api( array( 'TX-LATE' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o ) ) ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $o ), 'TX-LATE', 'APPROVED', $this->cents() ) );
+		$this->assertContains( 'late_after_reorder', $captured, 'La alerta se emitió' );
+		$this->assertContains( $res['body']['result'], array( 'late_processing', 'late_nostock' ), 'El pago tardío se aplica' );
+		$fresh = wc_get_order( $o->get_id() );
+		$this->assertSame( 'TX-LATE', (string) $fresh->get_meta( '_ara_late_after_reorder', true ) );
+	}
+
+	public function test_voiding_the_original_payment_while_an_extra_charge_is_open_keeps_the_order_paid_with_the_other(): void {
+		$o   = $this->order();
+		$a   = $o->get_meta( '_ara_attempts', true );
+		$a[] = array( 'n' => 2, 'reference' => $this->ref( $o, 2 ), 'status' => 'CREATED' );
+		$o->update_meta_data( '_ara_attempts', $a );
+		$o->save();
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+			)
+		);
+		$this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'APPROVED', $this->cents() ) );
+		$this->send( WompiFixtures::event( $this->ref( $o, 2 ), 'TX-2', 'APPROVED', $this->cents() ) );
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) ); // Sara anuló la equivocada.
+		$this->assertSame( 'voided_original_swapped', $res['body']['result'] );
+		$this->assertSame( 'processing', $this->status( $o ), 'La clienta sí pagó con la otra: no se reembolsa' );
+		$fresh = wc_get_order( $o->get_id() );
+		$this->assertSame( 'TX-2', $fresh->get_transaction_id() );
+		$this->assertFalse( \Aralia\Orders\DoubleCharge::has_open( $fresh ) );
+		$this->assertContains( 'payment_voided', array_column( $this->alerts, 0 ) );
+		$notes = array_map( static fn( $n ) => $n->content, wc_get_order_notes( array( 'order_id' => $o->get_id() ) ) );
+		$this->assertNotEmpty( array_filter( $notes, static fn( $c ) => str_contains( $c, 'queda como el pago' ) ) );
+	}
+
+	/**
+	 * @param string[] $extras Transacciones de más a registrar (cada una en su intento).
+	 */
+	private function paid_with_extras( array $extras, string $payer = 'TX-1' ): \WC_Order {
+		$o    = $this->order();
+		$a    = $o->get_meta( '_ara_attempts', true );
+		$maps = array( $payer => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 1 ) ) );
+		foreach ( $extras as $i => $tx ) {
+			$n           = $i + 2;
+			$a[]         = array( 'n' => $n, 'reference' => $this->ref( $o, $n ), 'status' => 'CREATED' );
+			$maps[ $tx ] = array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, $n ) );
+		}
+		$o->update_meta_data( '_ara_attempts', $a );
+		$o->save();
+		WompiFixtures::mock_api( $maps );
+		$this->send( WompiFixtures::event( $this->ref( $o, 1 ), $payer, 'APPROVED', $this->cents() ) );
+		foreach ( $extras as $i => $tx ) {
+			$this->send( WompiFixtures::event( $this->ref( $o, $i + 2 ), $tx, 'APPROVED', $this->cents() ) );
+		}
+		return $o;
+	}
+
+	public function test_the_swap_picks_only_an_extra_that_is_still_approved_and_falls_back_to_the_refund_when_none_is(): void {
+		$o = $this->paid_with_extras( array( 'TX-2', 'TX-3' ) );
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+				'TX-3' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 3 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_original_swapped', $res['body']['result'] );
+		$fresh = wc_get_order( $o->get_id() );
+		$this->assertSame( 'TX-3', $fresh->get_transaction_id(), 'Se salta la que ya no está aprobada' );
+		$this->assertFalse( \Aralia\Orders\DoubleCharge::has_open( $fresh ), 'La anulada también queda resuelta' );
+
+		$p = $this->paid_with_extras( array( 'TX-5' ), 'TX-P2' );
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api(
+			array(
+				'TX-P2' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $p, 1 ) ),
+				'TX-5' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $p, 2 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $p, 1 ), 'TX-P2', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_refunded', $res['body']['result'], 'Ninguna otra sigue aprobada: la anulada era el único pago' );
+		$this->assertSame( 'refunded', $this->status( $p ) );
+	}
+
+	public function test_the_swap_never_guesses_when_the_api_cannot_verify_the_other_charge_and_never_swaps_an_order_with_no_known_payer(): void {
+		$o = $this->paid_with_extras( array( 'TX-2' ) );
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api( array( 'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ), 'TX-2' => 'down' ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 500, $res['status'], 'Sin poder verificar: Wompi reintenta' );
+		$this->assertSame( 'processing', $this->status( $o ), 'Sin cambios: ni reembolso ni intercambio a ciegas' );
+		$this->assertSame( 'TX-1', wc_get_order( $o->get_id() )->get_transaction_id() );
+
+		$n = $this->paid_with_extras( array( 'TX-8' ), 'TX-N1' );
+		$f = \Aralia\Orders\OrderStore::fresh( $n->get_id() );
+		$f->set_transaction_id( '' );
+		$f->save();
+		remove_all_filters( 'pre_http_request' );
+		WompiFixtures::mock_api( array( 'TX-N1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $n, 1 ) ), 'TX-8' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $n, 2 ) ) ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $n, 1 ), 'TX-N1', 'VOIDED', $this->cents() ) );
+		$this->assertNotSame( 'voided_original_swapped', $res['body']['result'], 'Sin pagador conocido no se reasigna el pago' );
 	}
 }

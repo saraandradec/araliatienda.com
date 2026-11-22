@@ -8,12 +8,13 @@ Destinataria: Sara. Fuente: `aralia-core` (clase `Aralia\Security\Alerts`) y Wor
 | `blocked_transition` | una por hora (agregada) | Crítico | StateMachine (T054) |
 | `checksum_invalid` | > 5 por hora | Crítico | Guard (T060) |
 | `payment_declines` | > 20 por hora en toda la tienda | Crítico | Guard / AbuseLimits |
-| `pending_unconfirmed_at_cap` | pedido cancelado por el tope de 2 h estando «en proceso» (pista del widget sin evento firmado) | Alto | `Expiry` (T058); revisar en Wompi si el pago fue real |
+| `pending_unconfirmed_at_cap` | pedido cancelado por el tope de 2 h estando «en proceso» (pista del widget sin evento firmado) | Crítico | `Expiry` (T058); revisar en Wompi si el pago fue real |
 | `deferred_unresolved` | evento diferido sin resolver > 15 min | Crítico | Conciliación (`Reconciler`, T063; T060 solo marca el evento como diferido) |
 | `expiry_late` | `aralia_order_expiry` atrasada > 5 min | Crítico | Vigilancia de Action Scheduler (T058: cablear `Alerts::raise( 'expiry_late' )`) |
 | `payment_mismatch` | cada evento cuyo monto, moneda, referencia o estado no coincide con el pedido o con la API de Wompi, o con referencia desconocida | Crítico | Guard (T060, **cableado**) |
-| `duplicate_charge` | otro intento APPROVED sobre un pedido ya pagado (posible doble cobro; runbook `duplicate-charge`, T064) | Crítico | Guard (T060, **cableado**) |
-| `payment_voided` | evento VOIDED verificado sobre un pedido pagado | Crítico | Guard (T060, **cableado**) |
+| `late_after_reorder` | un pago llegó tarde a un pedido cancelado al que la clienta ya había vuelto con «Volver a mi carrito» (puede haber DOS pedidos pagados; runbook `duplicate-charge`) | Crítico | Guard (`EventHandler`, T065) |
+| `duplicate_charge` | otro intento APPROVED sobre un pedido ya pagado (posible doble cobro; runbook `duplicate-charge`, T064) | Crítico | Guard (T060) → `DoubleCharge::record` (T064): una alerta por transacción |
+| `payment_voided` | evento VOIDED verificado sobre un pedido pagado (también cuando se anula la transacción original y otra sigue aprobada: el pedido sigue pagado con la otra) | Crítico | Guard (T060, **cableado**) |
 | `late_payment` | pago aprobado tardío en un pedido cancelado de más de 24 h | Aviso | Guard (T060, **cableado**) |
 | `script_critical` | nuevo `<script src>`, cambio de `widget.js` o de las cabeceras de seguridad | Crítico | `tools/script-monitor` |
 | `script_inline` | cambio en un script inline normalizado | Aviso (revisar en 48 h) | `tools/script-monitor` |
@@ -33,7 +34,7 @@ Destinataria: Sara. Fuente: `aralia-core` (clase `Aralia\Security\Alerts`) y Wor
 
 ## Estado del cableado
 
-Conectados hoy: `admin_role_change` (AuditLog), `blocked_transition`, `nostock`, `expiry_late`, `pending_unconfirmed_at_cap` y `deferred_unresolved` (Orders, T053–T058) y `checksum_invalid`, `payment_mismatch`, `duplicate_charge`, `payment_voided`, `late_payment` y `payment_declines` (guard, T060). Los demás eventos los levantarán las tareas de su flujo: `deferred_unresolved` y `late_payment` (aprobado de más de 24 h) también desde la conciliación (T063), `script_*` (T138), `low_stock` (T094), copias (T149). Hasta entonces, **no hay alerta** para ellos.
+Conectados hoy: `admin_role_change` (AuditLog), `blocked_transition`, `nostock`, `expiry_late`, `pending_unconfirmed_at_cap` y `deferred_unresolved` (Orders, T053–T058) y `checksum_invalid`, `payment_mismatch`, `duplicate_charge`, `late_after_reorder`, `payment_voided`, `late_payment` y `payment_declines` (guard, T060). Los demás eventos los levantarán las tareas de su flujo: `deferred_unresolved` y `late_payment` (aprobado de más de 24 h) también desde la conciliación (T063), `script_*` (T138), `low_stock` (T094), copias (T149). Hasta entonces, **no hay alerta** para ellos.
 
 ## Entrega y destinos
 
