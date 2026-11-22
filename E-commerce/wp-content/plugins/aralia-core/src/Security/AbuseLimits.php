@@ -262,11 +262,12 @@ class AbuseLimits {
 	/**
 	 * Registra un intento de código de descuento. Falla cerrado si el limitador no responde.
 	 *
-	 * Primero el contador por IP (acotado: una fila por IP). Si la IP ya pasó su tope se rechaza SIN escribir más (un atacante no crea filas
-	 * por petición). El contador por sesión + IP solo se usa si hay una sesión PERSISTIDA (cookie): sin ella el identificador cambia en cada petición
-	 * y cada una crearía una fila distinta.
+	 * Primero el contador por IP (acotado: una fila por IP). Si la IP ya pasó su tope se rechaza SIN escribir más (un atacante no crea filas por
+	 * petición). Con una sesión VÁLIDA cuenta además `sesión + IP` (tope 10, R-12). Sin sesión válida (quien quita la cookie, o la manda falsa) tiene su
+	 * PROPIA cubeta por IP con el mismo tope de 10: una clienta real que aplica un cupón tiene un carrito, y por tanto una sesión; no hay forma de
+	 * conseguir más intentos descartando la cookie.
 	 *
-	 * @param string $session_id Identificador de sesión persistida ('' si no hay cookie: solo cuenta la IP).
+	 * @param string $session_id Identificador de sesión VÁLIDA ('' si no hay o no valida).
 	 * @param string $ip         IP.
 	 * @return array{allowed:bool,attempts:int,needs_turnstile:bool}
 	 */
@@ -281,7 +282,9 @@ class AbuseLimits {
 					'needs_turnstile' => true,
 				);
 			}
-			$attempts = '' === $session_id ? $by_ip : $this->limiter->hit( $this->crypto->key_hash( 'coupon', substr( $session_id, 0, 64 ) . '|' . $ip_key ), 'coupon', self::WINDOW );
+			$attempts = '' === $session_id
+				? $this->limiter->hit( $ip_key, 'coupon_anon', self::WINDOW )
+				: $this->limiter->hit( $this->crypto->key_hash( 'coupon', substr( $session_id, 0, 64 ) . '|' . $ip_key ), 'coupon', self::WINDOW );
 		} catch ( \InvalidArgumentException | RateLimitUnavailable $e ) {
 			unset( $e );
 			return array(
@@ -291,7 +294,7 @@ class AbuseLimits {
 			);
 		}
 		return array(
-			'allowed'         => '' === $session_id ? true : $attempts <= self::COUPON_ATTEMPTS,
+			'allowed'         => $attempts <= self::COUPON_ATTEMPTS,
 			'attempts'        => $attempts,
 			// Los intentos de código siempre llevan Turnstile (R-12).
 			'needs_turnstile' => true,

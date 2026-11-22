@@ -62,7 +62,7 @@ Términos: `full-face`, `principiantes`, `makeup-no-makeup`, `cejas-perfectas`, 
 | `image_id` | foto del set |
 | `status` (calculado) | `available` · `available_with_change` (alguna pieza por defecto agotada con alternativa) · `soldout` |
 
-**Precio del set (FR-030)**: Σ precio actual de piezas por defecto + `price_adjustment`, calculado en servidor. "Piezas por separado $X · Tu set $Y" solo si Y < X (FR-029). Al cambiar el precio de un producto, se listan en el panel los sets que lo usan (consulta inversa por `steps`).
+**Precio del set (FR-030, ADR-001)**: Σ precio actual de piezas por defecto + `price_adjustment`, calculado en servidor y REPARTIDO en el precio de cada línea del grupo (proporcional al precio de catálogo, redondeo hacia cero, el sobrante a la línea más cara; sin cargos aparte: así el IVA, los reembolsos por pieza y los informes cuadran). Cada línea del grupo guarda `_ara_group_pieces` (composición agregada) y `_ara_group_adjustment` (ajuste vigente al agregar); quitar una pieza prorratea el ajuste (`min(1, Σ que queda ÷ Σ original)`) y «Cambiar piezas» reescribe la composición. Esos `_ara_*` pasan a la línea del pedido con `woocommerce_checkout_create_order_line_item`. "Piezas por separado $X · Tu set $Y" solo si Y < X (FR-029). Al cambiar el precio de un producto, se listan en el panel los sets que lo usan (consulta inversa por `steps`).
 
 **Reglas**: en `fixed` de Cejas/Labios no se repite marca entre los `_ara_components` (RN-02), validado al guardar. El precio del set fijo es el del producto; si cambia el precio de un componente, el panel avisa para revisar el ángulo de valor (FR-029).
 
@@ -87,7 +87,7 @@ Atributo `pa_tipo_bolsa`; stock por variación; contenido nunca expuesto (descri
 ## 3. Carrito y pedido
 
 ### Línea de carrito / ítem de pedido — WC
-Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_term` (copia legible del tono), datos de neceser; en el pedido, `_ara_missing` (bool) para líneas sin stock en `ara-nostock`. **Precio siempre del catálogo** (`woocommerce_before_calculate_totals` ignora cualquier precio entrante). Persistencia: sesión de WooCommerce extendida a **30 días** para invitadas (`wc_session_expiration` / `wc_session_expiring`) + carrito persistente de usuario (FR-045); la limpieza nativa de sesiones vencidas sigue activa y se monitorea el tamaño de `wc_sessions`. Tope de 3 unidades iguales por línea (R-12).
+Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_term` (copia legible del tono), datos de neceser; en el pedido, `_ara_missing` (bool) para líneas sin stock en `ara-nostock`. **Precio siempre del catálogo** (`woocommerce_before_calculate_totals` ignora cualquier precio entrante). Persistencia: sesión de WooCommerce extendida a **30 días** para invitadas (`wc_session_expiration` / `wc_session_expiring`) + carrito persistente de usuario (FR-045); la limpieza nativa de sesiones vencidas sigue activa y se monitorea el tamaño de `wc_sessions`. Tope de 3 unidades iguales por PIEZA (producto + variación, sumando todas sus líneas; R-12).
 
 ### Pedido — WC order (HPOS)
 | Campo | Almacenamiento | Clase |
@@ -187,7 +187,7 @@ Descuento al crear el pedido y devolución al cancelarlo, con vencimiento propio
 `id`, `at`, `user_id`, `ip_hash`, `action` (login, login_failed, price_change, order_status_change, refund_logged, reversal_logged, role_change, user_created, plugin_change, settings_change, blocked_transition, alert_raised, user_deleted, user_changed), `object_type`, `object_id`, `before_value`, `after_value` (longtext; `before`/`after` se renombraron por ser palabras delicadas en SQL; sin datos personales en `user_created`/`role_change`: redactar). `action` es `varchar(40)` validado en PHP. Retención: la fila ≥ 1 año; la huella de IP se borra a los 90 días (R-23); exportación semanal cifrada fuera del sitio (8.15).
 
 ### `aralia_rate_limits` — límites con incremento atómico (R-12)
-`key_hash` + `bucket` (PK compuesta), `count`, `window_start`. Escritura con `INSERT … ON DUPLICATE KEY UPDATE`. Purga de ventanas vencidas cada hora.
+`key_hash` + `bucket` (PK compuesta), `count`, `window_start`; índice `bucket_window (bucket, window_start)` (migración 0002) y `window_start`. Escritura con `INSERT … ON DUPLICATE KEY UPDATE`. Purga horaria: las cubetas de cupones (`coupon`, `coupon_ip`, `coupon_anon`, ventana de 1 h) a las 2 h, y el resto a los 7 días (ventana máxima de `hit()`); `ORDER BY window_start` en el `DELETE … LIMIT`. Sin cookie válida, un atacante escribe como máximo 2 filas por IP (/64 en IPv6) y hora; con cookie válida, 3.
 
 **Notas de esquema (T021)**: `received_at` y todas las fechas en UTC; `contact_enc`/`email_enc` admiten NULL para anonimizar conservando la prueba de consentimiento; `early_access.subject_hash` es único (una fila por persona); índices de purga por fecha; con el modo SQL de WordPress los enums no rechazan valores inválidos (se guardan como ''), por eso la validación con lista blanca vive en PHP; `ip_hash` y `subject_hash` deben ser HMAC con clave (R-23), nunca SHA-256 sin clave.
 

@@ -81,6 +81,18 @@ final class AbuseLimitsTest extends SecurityTestCase {
 		$this->assertTrue( $limits->coupon_attempt( 'sesion-1', '198.51.100.9' )['allowed'], 'Otra IP también' );
 	}
 
+	public function test_coupon_attempts_without_a_valid_session_have_their_own_ip_bucket_with_the_same_cap_and_write_two_rows(): void {
+		global $wpdb;
+		$limits = $this->limits();
+		for ( $i = 1; $i <= 10; $i++ ) {
+			$this->assertTrue( $limits->coupon_attempt( '', self::IP )['allowed'], "intento $i" );
+		}
+		$this->assertFalse( $limits->coupon_attempt( '', self::IP )['allowed'], 'El 11.º sin sesión se rechaza: descartar la cookie no da más intentos' );
+		$this->assertTrue( $limits->coupon_attempt( 'sesion-1', self::IP )['allowed'], 'Con una sesión válida tiene su propio cupo de 10' );
+		$rows = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM `' . \Aralia\Database\Migrator::tables()['rate_limits'] . "` WHERE bucket LIKE 'coupon%'" ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 3, $rows, 'coupon_ip, coupon_anon y la de la sesión: nunca una fila por petición' );
+	}
+
 	public function test_invalid_contact_or_ip_blocks_instead_of_skipping_the_checks(): void {
 		$bad_phone = $this->limits()->evaluate_checkout( self::IP, '12345', self::MAIL, array( 1 ) );
 		$this->assertSame( 'block', $bad_phone['decision'] );

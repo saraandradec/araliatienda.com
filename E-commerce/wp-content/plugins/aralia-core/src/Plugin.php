@@ -91,6 +91,8 @@ final class Plugin {
 		// El despliegue copia archivos (no activa el plugin): las migraciones también se aplican al cargar.
 		add_action( 'plugins_loaded', array( $this, 'maybe_migrate' ), 5 );
 		add_action( 'init', array( $this, 'register_security' ), 1 );
+		// La sesión de WooCommerce se inicia en `init` 0: sus filtros de duración tienen que existir antes (T086).
+		\Aralia\Cart\CartRules::register_session_filters();
 		\Aralia\Catalog\Taxonomies::register();
 		add_action( 'cli_init', array( $this, 'register_cli' ) );
 	}

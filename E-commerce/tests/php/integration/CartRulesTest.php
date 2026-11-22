@@ -111,7 +111,6 @@ final class CartRulesTest extends SecurityTestCase {
 			); // La ruta real de la Store API (carrito lateral y bloques).
 			$this->fail( 'Debía rechazar la cuarta unidad' );
 		} catch ( \Automattic\WooCommerce\StoreApi\Exceptions\RouteException $e ) {
-			$this->assertSame( 400, $e->getCode() === 0 ? 400 : $e->getCode() );
 			$this->assertStringContainsString( 'unidades iguales', $e->getMessage(), 'El carrito lateral recibe el mensaje legible, no «no está disponible»' );
 		}
 	}
@@ -234,7 +233,7 @@ final class CartRulesTest extends SecurityTestCase {
 	public function test_every_store_api_route_that_applies_a_coupon_is_limited_with_a_429_and_retry_after( string $route ): void {
 		$this->use_real_limits();
 		$last = null;
-		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS_PER_IP + 2; $i++ ) {
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS + 2; $i++ ) {
 			$last = $this->coupon_request( $route );
 		}
 		$this->assertSame( 429, $last->get_status(), $route );
@@ -243,12 +242,92 @@ final class CartRulesTest extends SecurityTestCase {
 		$this->assertSame( (string) AbuseLimits::WINDOW, $served->get_headers()['Retry-After'] ?? '' );
 	}
 
-	public function test_a_flood_of_requests_without_a_session_cookie_writes_one_row_not_one_per_request(): void {
+	public function test_a_flood_of_requests_without_a_session_cookie_writes_two_rows_not_one_per_request_and_is_capped_at_ten(): void {
 		$this->use_real_limits();
+		$statuses = array();
 		for ( $i = 0; $i < 60; $i++ ) {
-			$this->coupon_request();
+			$statuses[] = $this->coupon_request()->get_status();
 		}
-		$this->assertLessThanOrEqual( 2, $this->limiter_rows(), 'Sin cookie solo cuenta la IP: las filas no crecen con las peticiones' );
+		$this->assertLessThanOrEqual( 2, $this->limiter_rows(), 'Sin cookie solo cuentan la IP y la cubeta anónima: las filas no crecen con las peticiones' );
+		$this->assertNotContains( 429, array_slice( $statuses, 0, AbuseLimits::COUPON_ATTEMPTS ) );
+		$this->assertSame( 429, $statuses[ AbuseLimits::COUPON_ATTEMPTS ], 'Quitar la cookie no da más intentos que tenerla: el 11.º se rechaza' );
+	}
+
+	/**
+	 * Fija una cookie de sesión de WooCommerce con la firma real.
+	 *
+	 * @param string $customer_id Id de cliente de la sesión.
+	 * @return void
+	 */
+	private function with_session( string $customer_id ): void {
+		$handler          = new \WC_Session_Handler();
+		$exp              = time() + DAY_IN_SECONDS;
+		$hash             = ( new \ReflectionMethod( $handler, 'hash' ) )->invoke( $handler, $customer_id . '|' . $exp );
+		$name             = (string) apply_filters( 'woocommerce_cookie', 'wp_woocommerce_session_' . COOKIEHASH );
+		$_COOKIE[ $name ] = implode( '|', array( $customer_id, (string) $exp, (string) ( $exp - HOUR_IN_SECONDS ), $hash ) );
+	}
+
+	private function forget_session_cookie(): void {
+		unset( $_COOKIE[ (string) apply_filters( 'woocommerce_cookie', 'wp_woocommerce_session_' . COOKIEHASH ) ] );
+	}
+
+	public function test_with_a_valid_session_cookie_the_per_session_cap_of_ten_applies_in_the_store_api_not_just_the_ip_cap(): void {
+		$this->use_real_limits();
+		$this->with_session( 'guest-abc' );
+		$seen     = CartRules::valid_session_id();
+		$statuses = array();
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS + 1; $i++ ) {
+			$statuses[] = $this->coupon_request()->get_status();
+		}
+		$this->assertSame( 'guest-abc', $seen, 'La sesión válida se reconoce antes de que WooCommerce cargue el carrito' );
+		$this->forget_session_cookie();
+		$this->assertSame( 429, end( $statuses ), 'El 11.º con la misma sesión se rechaza aunque la IP lleve solo 11 de 30' );
+		$this->assertNotContains( 429, array_slice( $statuses, 0, AbuseLimits::COUPON_ATTEMPTS ) );
+	}
+
+	public function test_a_garbage_session_cookie_is_not_a_session_it_counts_as_anonymous_and_cannot_rotate_counters(): void {
+		$this->use_real_limits();
+		$name = (string) apply_filters( 'woocommerce_cookie', 'wp_woocommerce_session_' . COOKIEHASH );
+		$last = 0;
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS + 2; $i++ ) {
+			$_COOKIE[ $name ] = 'basura-' . $i . '||123||456||no-es-hash';
+			$last             = $this->coupon_request()->get_status();
+		}
+		$this->forget_session_cookie();
+		$this->assertSame( '', CartRules::valid_session_id() );
+		$this->assertSame( 429, $last );
+		$this->assertLessThanOrEqual( 2, $this->limiter_rows(), 'Una cookie distinta en cada petición no crea contadores nuevos' );
+	}
+
+	public function test_coupon_attempts_inside_a_store_api_batch_are_counted_one_by_one(): void {
+		$this->use_real_limits();
+		$request = new \WP_REST_Request( 'POST', '/wc/store/v1/batch' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$sub = array();
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS + 2; $i++ ) {
+			$sub[] = array(
+				'path'   => '/wc/store/v1/cart/apply-coupon',
+				'method' => 'POST',
+				'body'   => array( 'code' => 'NOEXISTE' ),
+			);
+		}
+		$request->set_body( (string) wp_json_encode( array( 'requests' => $sub ) ) );
+		$request->set_body_params( array( 'requests' => $sub ) );
+		$response  = rest_do_request( $request );
+		$responses = (array) ( $response->get_data()['responses'] ?? array() );
+		$this->assertCount( AbuseLimits::COUPON_ATTEMPTS + 2, $responses );
+		$this->assertSame( 429, (int) end( $responses )['status'], 'La última subpetición del batch pasa del tope' );
+	}
+
+	public function test_the_session_filters_exist_before_woocommerce_starts_the_session_and_a_new_guest_session_lasts_30_days(): void {
+		$this->assertNotFalse( has_filter( 'wc_session_expiration', array( CartRules::class, 'session_expiration' ) ) );
+		$this->assertNotFalse( has_filter( 'woocommerce_set_cookie_options', array( CartRules::class, 'cookie_options' ) ) );
+		wp_set_current_user( 0 );
+		$handler = new \WC_Session_Handler();
+		$handler->set_session_expiration();
+		$prop = new \ReflectionProperty( $handler, '_session_expiration' );
+		$prop->setAccessible( true );
+		$this->assertEqualsWithDelta( time() + 30 * DAY_IN_SECONDS, (int) $prop->getValue( $handler ), 5, 'El manejador real calcula 30 días con los filtros ya puestos' );
 	}
 
 	public function test_get_requests_to_the_coupon_routes_do_not_burn_attempts(): void {
@@ -269,7 +348,7 @@ final class CartRulesTest extends SecurityTestCase {
 	public function test_the_classic_cart_form_and_the_ajax_entries_are_limited_too(): void {
 		$this->use_real_limits();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
-		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS_PER_IP; $i++ ) {
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS; $i++ ) {
 			$_POST['apply_coupon'] = 'Aplicar';
 			$_POST['coupon_code']  = 'X' . $i;
 			CartRules::limit_coupon_form();
@@ -298,8 +377,8 @@ final class CartRulesTest extends SecurityTestCase {
 			$this->assertSame( 'wp_die', $e->getMessage() );
 		}
 		$printed = (string) ob_get_clean();
+		$this->assertTrue( $died, 'wc-ajax y admin-ajax cortan pasado el tope, con el aviso en el cuerpo (200, para que el JS del carrito lo pinte)' );
 		$this->assertStringContainsString( 'role="alert"', $printed, 'Los avisos conservan su rol de accesibilidad' );
-		$this->assertTrue( $died, 'wc-ajax y admin-ajax cortan con 429 pasado el tope' );
 
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$died                      = false;

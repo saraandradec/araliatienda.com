@@ -26,7 +26,7 @@ final class PluginBootTest extends IsolatedTestCase {
 
 		Plugin::instance()->maybe_migrate();
 		$this->assertFalse( $migrator->is_pending() );
-		$this->assertSame( 1, $migrator->current_version() );
+		$this->assertSame( 2, $migrator->current_version() );
 
 		// Sin pendientes no debe ni intentar migrar: un migrador falso cuenta las llamadas a run().
 		$fake = new class() extends \Aralia\Database\Migrator {

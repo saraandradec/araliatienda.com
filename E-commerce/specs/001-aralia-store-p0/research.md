@@ -156,10 +156,10 @@ Estados propios declarados como pagados con `woocommerce_order_is_paid_statuses`
 |--------|-------|-------|
 | Pedidos pendientes simultáneos | ≤ 2 | celular normalizado; ≤ 2 por correo |
 | Pedidos pendientes por IP (señal blanda, CGNAT) | ≤ 8; por encima exige desafío visible de Turnstile | IP |
-| Unidades iguales por línea | ≤ 3 | línea |
+| Unidades iguales por pieza | ≤ 3 | pieza (producto + variación, sumando todas sus líneas) |
 | Intentos de pago por pedido | ≤ 5, luego order-pay bloqueado 1 h | pedido (eventos DECLINED) |
 | **Rechazos por origen** (D-2, FR-060) | > 5 / h → crear pedidos desde esa IP exige el desafío visible de Turnstile; > 10 / h → creación bloqueada 1 h | IP guardada en el pedido al crearlo (los eventos de Wompi se asocian a la IP del pedido) |
-| Intentos de código | ≤ 10 / h | sesión + IP |
+| Intentos de código | ≤ 10 / h con sesión VÁLIDA (cookie firmada o `Cart-Token`) y ≤ 10 / h sin sesión válida (cubeta anónima por IP: quitar la cookie no da más intentos); además ≤ 30 / h por IP (rotar la sesión no lo reinicia). Cuentan los POST que aplican un cupón (Store API `apply-coupon` y `coupons`, también en batch; `wc-ajax`; `admin-ajax`; formulario clásico). El tope por IP afecta a quien comparta IP (CGNAT) y sería global con `ARALIA_TRUSTED_PROXIES` mal definida | sesión + IP |
 | SMS por número | ≤ 3 / día; solo +57 3xx | número |
 | Alerta de rechazos | > 20 / h en toda la tienda | — |
 

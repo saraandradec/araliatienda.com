@@ -97,7 +97,7 @@ class Maintenance {
 		\Aralia\Catalog\MediaZip::purge_stale(); // Carpetas temporales de importaciones abandonadas.
 		$limiter = new RateLimiter();
 		// Los contadores de cupones duran 1 hora (`AbuseLimits::WINDOW`): se purgan a las 2 h, no a los 7 días de la purga general.
-		return $limiter->purge_buckets( array( 'coupon', 'coupon_ip' ), 2 * HOUR_IN_SECONDS ) + $limiter->purge_expired();
+		return $limiter->purge_buckets( array( 'coupon', 'coupon_ip', 'coupon_anon' ), 2 * HOUR_IN_SECONDS ) + $limiter->purge_expired();
 	}
 
 	/**

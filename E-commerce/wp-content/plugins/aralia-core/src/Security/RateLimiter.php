@@ -163,7 +163,7 @@ class RateLimiter {
 		$total = 0;
 		for ( $i = 0; $i < $max_batches; $i++ ) {
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-			$res = (int) $this->db->query( $this->db->prepare( "DELETE FROM `{$table}` WHERE window_start < UTC_TIMESTAMP() - INTERVAL %d SECOND LIMIT %d", max( 1, $older_than_seconds ), max( 1, $batch ) ) );
+			$res = (int) $this->db->query( $this->db->prepare( "DELETE FROM `{$table}` WHERE window_start < UTC_TIMESTAMP() - INTERVAL %d SECOND ORDER BY window_start LIMIT %d", max( 1, $older_than_seconds ), max( 1, $batch ) ) );
 			// phpcs:enable
 			$total += $res;
 			if ( $res < $batch ) {
@@ -193,7 +193,7 @@ class RateLimiter {
 		$total        = 0;
 		for ( $i = 0; $i < $max_batches; $i++ ) {
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery
-			$res = (int) $this->db->query( $this->db->prepare( "DELETE FROM `{$table}` WHERE bucket IN ({$placeholders}) AND window_start < UTC_TIMESTAMP() - INTERVAL %d SECOND LIMIT %d", array_merge( $buckets, array( max( 1, $older_than_seconds ), $batch ) ) ) );
+			$res = (int) $this->db->query( $this->db->prepare( "DELETE FROM `{$table}` WHERE bucket IN ({$placeholders}) AND window_start < UTC_TIMESTAMP() - INTERVAL %d SECOND ORDER BY window_start LIMIT %d", array_merge( $buckets, array( max( 1, $older_than_seconds ), $batch ) ) ) );
 			// phpcs:enable
 			$total += $res;
 			if ( $res < $batch ) {

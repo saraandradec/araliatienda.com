@@ -15,9 +15,9 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Cuatro reglas que no dependen del navegador:
  *
- * 1. **Precio del catálogo**: antes de calcular totales, el PRECIO DE CADA LÍNEA vuelve al vigente de su producto o variación en la base de datos
- *    (nada que traiga la línea, un plugin o la Store API lo cambia). Un descuento de grupo, como el ajuste de un set (FR-030), NO se hace tocando el
- *    precio de la línea: se calculará en el servidor como un cargo aparte (ADR pendiente antes de T105). Los cupones se calculan después y no chocan.
+ * 1. **Precio fijado por el servidor**: antes de calcular totales, el PRECIO DE CADA LÍNEA vuelve al vigente de su producto o variación en la base de datos
+ *    (nada que traiga la línea, un plugin o la Store API lo cambia). Hoy es el precio de catálogo; con los sets (T105, ADR-001) será el de catálogo más su
+ *    parte del ajuste del grupo, calculada también aquí en el servidor (nunca un cargo aparte). Los cupones se calculan después y no chocan.
  * 2. **Tope de unidades iguales** (`AbuseLimits::MAX_UNITS_PER_LINE`, 3): se cuenta por PIEZA (producto + variación) sumando todas sus líneas, al
  *    agregar, al cambiar la cantidad, en el límite que ve la Store API y al revisar el carrito y el checkout.
  * 3. **Sesión de invitada de 30 días** (FR-045), renovada con el uso (una vez al día como mucho); las clientas con cuenta conservan la de WooCommerce.
@@ -53,9 +53,6 @@ final class CartRules {
 		add_filter( 'woocommerce_update_cart_validation', array( self::class, 'validate_update' ), 20, 4 );
 		add_action( 'woocommerce_check_cart_items', array( self::class, 'check_cart' ), 20, 0 );
 		add_action( 'woocommerce_store_api_cart_errors', array( self::class, 'cart_errors' ), 20, 2 );
-		add_filter( 'wc_session_expiration', array( self::class, 'session_expiration' ), 99, 1 );
-		add_filter( 'wc_session_expiring', array( self::class, 'session_expiring' ), 99, 1 );
-		add_filter( 'woocommerce_set_cookie_options', array( self::class, 'cookie_options' ), 99, 2 );
 		// Todas las entradas que aplican un cupón.
 		add_filter( 'rest_request_before_callbacks', array( self::class, 'limit_coupon_requests' ), 10, 3 );
 		add_filter( 'rest_post_dispatch', array( self::class, 'add_retry_after' ), 10, 1 );
@@ -63,6 +60,18 @@ final class CartRules {
 		add_action( 'wp_ajax_nopriv_woocommerce_apply_coupon', array( self::class, 'limit_coupon_ajax' ), 1, 0 );
 		add_action( 'wp_ajax_woocommerce_apply_coupon', array( self::class, 'limit_coupon_ajax' ), 1, 0 );
 		add_action( 'wp_loaded', array( self::class, 'limit_coupon_form' ), 10, 0 ); // WooCommerce lo procesa en `wp_loaded` con prioridad 20.
+	}
+
+	/**
+	 * Filtros de la SESIÓN de invitada y de su cookie. Se enganchan al arrancar el plugin (`plugins_loaded`), NO en `init`: WooCommerce inicia la sesión y
+	 * calcula su caducidad en `init` con prioridad 0, antes de que `register()` (`init` 1) exista; si no, la cookie saldría con los 48 h por defecto.
+	 *
+	 * @return void
+	 */
+	public static function register_session_filters(): void {
+		add_filter( 'wc_session_expiration', array( self::class, 'session_expiration' ), 99, 1 );
+		add_filter( 'wc_session_expiring', array( self::class, 'session_expiring' ), 99, 1 );
+		add_filter( 'woocommerce_set_cookie_options', array( self::class, 'cookie_options' ), 99, 2 );
 	}
 
 	/**
@@ -327,13 +336,14 @@ final class CartRules {
 		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) || self::coupon_allowed() ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Solo se compara con una lista fija.
 			return;
 		}
+		// Estas dos entradas las usa el JS del carrito clásico, que solo pinta la respuesta cuando es un éxito: se contesta 200 con el aviso (como hace
+		// WooCommerce con un código inválido) y el cupón NO se procesa. El 429 queda para la Store API.
 		wc_add_notice( self::MESSAGE_COUPONS, 'error' );
-		status_header( 429 );
 		if ( ! headers_sent() ) {
 			header( 'Retry-After: ' . AbuseLimits::WINDOW );
 		}
 		echo wc_print_notices( true ); // phpcs:ignore WordPress.Security.EscapeOutput -- HTML de avisos de WooCommerce, ya escapado.
-		wp_die( '', '', array( 'response' => 429 ) );
+		wp_die();
 	}
 
 	/**
@@ -362,8 +372,29 @@ final class CartRules {
 		if ( ! $abuse instanceof AbuseLimits ) {
 			return false;
 		}
-		$session = function_exists( 'WC' ) && WC()->session instanceof \WC_Session_Handler && WC()->session->has_session() ? (string) WC()->session->get_customer_id() : '';
-		$result  = $abuse->coupon_attempt( $session, ClientIp::get() );
+		$result = $abuse->coupon_attempt( self::valid_session_id(), ClientIp::get() );
 		return (bool) $result['allowed'];
+	}
+
+	/**
+	 * Identificador de la sesión de WooCommerce de ESTA petición, solo si es válido: la cookie con su firma verificada (la misma comprobación que hace
+	 * WooCommerce) o el `Cart-Token` de la Store API con su firma válida. `WC()->session` no sirve aquí: en REST el carrito se carga DESPUÉS de este
+	 * filtro y `has_session()` da verdadero con una cookie falsa. '' si no hay una sesión válida.
+	 *
+	 * @return string
+	 */
+	public static function valid_session_id(): string {
+		$customer = \Aralia\Rest\OrderAccess::session_customer_id();
+		if ( null !== $customer && '' !== $customer ) {
+			return $customer;
+		}
+		$token = class_exists( '\\Automattic\\WooCommerce\\StoreApi\\Utilities\\CartTokenUtils' ) ? \Automattic\WooCommerce\StoreApi\Utilities\CartTokenUtils::get_request_cart_token() : '';
+		if ( '' !== $token ) {
+			$user = (string) ( \Automattic\WooCommerce\StoreApi\Utilities\CartTokenUtils::get_cart_token_payload( $token )['user_id'] ?? '' );
+			if ( '' !== $user ) {
+				return $user;
+			}
+		}
+		return '';
 	}
 }
