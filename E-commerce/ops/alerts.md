@@ -12,7 +12,7 @@ Destinataria: Sara. Fuente: `aralia-core` (clase `Aralia\Security\Alerts`) y Wor
 | `deferred_unresolved` | evento diferido sin resolver > 15 min | Crítico | Conciliación (`Reconciler`, T063; T060 solo marca el evento como diferido) |
 | `expiry_late` | `aralia_order_expiry` atrasada > 5 min | Crítico | Vigilancia de Action Scheduler (T058: cablear `Alerts::raise( 'expiry_late' )`) |
 | `payment_mismatch` | cada evento cuyo monto, moneda, referencia o estado no coincide con el pedido o con la API de Wompi, o con referencia desconocida | Crítico | Guard (T060, **cableado**) |
-| `late_after_reorder` | un pago llegó tarde a un pedido cancelado al que la clienta ya había vuelto con «Volver a mi carrito» (puede haber DOS pedidos pagados; runbook `duplicate-charge`) | Crítico | Guard (`EventHandler`, T065) |
+| `late_after_reorder` | un pago llegó tarde a un pedido cancelado al que la clienta ya había vuelto con «Volver a mi carrito» (el pago se RETIENE sin revivir el pedido hasta que Sara decida con `wp aralia late-hold`; runbook `duplicate-charge`) | Crítico | Guard (`EventHandler`, T065) |
 | `duplicate_charge` | otro intento APPROVED sobre un pedido ya pagado (posible doble cobro; runbook `duplicate-charge`, T064) | Crítico | Guard (T060) → `DoubleCharge::record` (T064): una alerta por transacción |
 | `payment_voided` | evento VOIDED verificado sobre un pedido pagado (también cuando se anula la transacción original y otra sigue aprobada: el pedido sigue pagado con la otra) | Crítico | Guard (T060, **cableado**) |
 | `mail_failed` | un correo o SMS del pago no se pudo enviar tras los reintentos, o falla permanente (sin llave de Brevo, correo inválido); una por hora | Aviso | `PaymentMail` (T070) |

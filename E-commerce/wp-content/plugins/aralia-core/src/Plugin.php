@@ -231,6 +231,7 @@ final class Plugin {
 		\WP_CLI::add_command( 'aralia setup', \Aralia\Cli\SetupCommand::class );
 		\WP_CLI::add_command( 'aralia baseline', \Aralia\Cli\BaselineCommand::class );
 		\WP_CLI::add_command( 'aralia catalog', \Aralia\Cli\CatalogCommand::class );
+		\WP_CLI::add_command( 'aralia late-hold', \Aralia\Cli\LateHoldCommand::class );
 		// Herramientas de prueba: no se registran en producción ni sin ARALIA_ENV (defensa adicional a la comprobación del comando).
 		if ( \Aralia\Support\Environment::allows_replay() ) {
 			\WP_CLI::add_command( 'aralia wompi replay', \Aralia\Cli\WompiReplayCommand::class );

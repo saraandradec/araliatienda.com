@@ -509,6 +509,12 @@ final class EventHandler {
 				if ( time() - $created > DAY_IN_SECONDS ) {
 					do_action( 'aralia_alert', 'late_payment', 'pedido ' . $order->get_id() );
 				}
+				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) ) {
+					// M4: la clienta ya volvió a su carrito (puede haber un segundo pedido): el pago es real pero NO se revive el pedido; se retiene y
+					// Sara decide (`wp aralia late-hold release|dismiss`). Sin cambio de estado, de stock ni de correos.
+					\Aralia\Orders\LateHold::hold( $order, $tx_id );
+					return 'late_held';
+				}
 				StateMachine::run_as(
 					StateMachine::PAYMENT,
 					static function () use ( $order, $tx_id ): void {
@@ -717,7 +723,19 @@ final class EventHandler {
 		foreach ( $attempts as $i => $attempt ) {
 			if ( is_array( $attempt ) && ( $attempt['reference'] ?? '' ) === $reference ) {
 				if ( ! empty( $attempts[ $i ]['transaction_id'] ) && $attempts[ $i ]['transaction_id'] !== $tx_id ) {
-					// Otra transacción con la misma referencia: el estado y las marcas de rechazo de la anterior no valen para ella.
+					if ( '' !== (string) $order->get_transaction_id() && $attempts[ $i ]['transaction_id'] === $order->get_transaction_id() ) {
+						// M2: este intento es el que PAGÓ el pedido y llega otra transacción con la misma referencia (doble cobro): el registro del pago NO
+						// se pisa; la otra se anota aparte (`extra_transaction_ids`) y queda en `_ara_double_charges`.
+						$extra                                   = isset( $attempts[ $i ]['extra_transaction_ids'] ) && is_array( $attempts[ $i ]['extra_transaction_ids'] ) ? $attempts[ $i ]['extra_transaction_ids'] : array();
+						$extra[]                                 = \Aralia\Orders\DoubleCharge::clean( $tx_id );
+						$attempts[ $i ]['extra_transaction_ids'] = array_slice( array_values( array_unique( $extra ) ), -10 );
+						continue;
+					}
+					// Otra transacción con la misma referencia: la anterior no se pierde (`prior_transaction_ids`), pero su estado y sus marcas de
+					// rechazo no valen para la nueva.
+					$prior                                   = isset( $attempts[ $i ]['prior_transaction_ids'] ) && is_array( $attempts[ $i ]['prior_transaction_ids'] ) ? $attempts[ $i ]['prior_transaction_ids'] : array();
+					$prior[]                                 = \Aralia\Orders\DoubleCharge::clean( (string) $attempts[ $i ]['transaction_id'] );
+					$attempts[ $i ]['prior_transaction_ids'] = array_slice( array_values( array_unique( $prior ) ), -10 );
 					unset( $attempts[ $i ]['status'], $attempts[ $i ]['declined_at'], $attempts[ $i ]['decline_counted'], $attempts[ $i ]['decline_recorded'] );
 				}
 				$attempts[ $i ]['transaction_id'] = $tx_id;

@@ -936,7 +936,7 @@ final class EventHandlerTest extends DatabaseTestCase {
 		delete_transient( 'aralia_wompi_error_alert' );
 	}
 
-	public function test_a_late_payment_on_an_order_the_customer_already_reopened_is_applied_and_alerted_with_the_real_matrix(): void {
+	public function test_a_late_payment_on_an_order_the_customer_already_reopened_is_held_and_alerted_with_the_real_matrix(): void {
 		$o = $this->order();
 		$f = \Aralia\Orders\OrderStore::fresh( $o->get_id() );
 		$f->update_meta_data( '_ara_order_again_at', gmdate( 'c' ) );
@@ -967,9 +967,81 @@ final class EventHandlerTest extends DatabaseTestCase {
 		WompiFixtures::mock_api( array( 'TX-LATE' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o ) ) ) );
 		$res = $this->send( WompiFixtures::event( $this->ref( $o ), 'TX-LATE', 'APPROVED', $this->cents() ) );
 		$this->assertContains( 'late_after_reorder', $captured, 'La alerta se emitió' );
-		$this->assertContains( $res['body']['result'], array( 'late_processing', 'late_nostock' ), 'El pago tardío se aplica' );
+		$this->assertSame( 'late_held', $res['body']['result'], 'M4: el pago tardío se retiene, no revive el pedido' );
 		$fresh = wc_get_order( $o->get_id() );
 		$this->assertSame( 'TX-LATE', (string) $fresh->get_meta( '_ara_late_after_reorder', true ) );
+		$this->assertSame( 'cancelled', $this->status( $o ), 'El pedido sigue cancelado' );
+		$this->assertSame( 'TX-LATE', \Aralia\Orders\LateHold::entry( $fresh )['tx_id'] );
+		$this->assertSame( '', $fresh->get_transaction_id(), 'Sin transacción hasta que Sara decida' );
+		$this->assertSame( 5, (int) wc_get_product( array_values( $fresh->get_items() )[0]->get_product_id() )->get_stock_quantity(), 'Sin tocar el stock' );
+		$again = $this->send( WompiFixtures::event( $this->ref( $o ), 'TX-LATE', 'APPROVED', $this->cents() ) );
+		$this->assertSame( 'cancelled', $this->status( $o ), 'Un reenvío tampoco lo revive' );
+		$this->assertContains( $again['body']['result'], array( 'duplicate_ignored', 'late_held' ) );
+	}
+
+	public function test_a_held_late_payment_can_be_released_into_processing_or_dismissed_with_a_refund_record(): void {
+		foreach ( array( 'release', 'dismiss' ) as $decision ) {
+			$o = $this->order();
+			$f = \Aralia\Orders\OrderStore::fresh( $o->get_id() );
+			$f->update_meta_data( '_ara_order_again_at', gmdate( 'c' ) );
+			$f->save();
+			\Aralia\Orders\StateMachine::run_as( \Aralia\Orders\StateMachine::SYSTEM, static fn() => $f->update_status( 'cancelled' ) );
+			remove_all_filters( 'pre_http_request' );
+			WompiFixtures::mock_api( array( 'TX-H-' . $decision => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o ) ) ) );
+			$res = $this->send( WompiFixtures::event( $this->ref( $o ), 'TX-H-' . $decision, 'APPROVED', $this->cents() ) );
+			$this->assertSame( 'late_held', $res['body']['result'] );
+			$this->assertSame( 'not_held', \Aralia\Orders\LateHold::release( 999999 ) );
+
+			if ( 'release' === $decision ) {
+				$this->assertSame( 'processing', \Aralia\Orders\LateHold::release( $o->get_id() ) );
+				$fresh = wc_get_order( $o->get_id() );
+				$this->assertSame( 'processing', $fresh->get_status() );
+				$this->assertSame( 'TX-H-release', $fresh->get_transaction_id() );
+				$this->assertFalse( \Aralia\Orders\LateHold::is_held( $fresh ) );
+				$this->assertSame( 'not_held', \Aralia\Orders\LateHold::release( $o->get_id() ), 'Liberar dos veces no repite nada' );
+			} else {
+				$this->assertSame( 'dismissed', \Aralia\Orders\LateHold::dismiss( $o->get_id(), 'ya compro en el pedido 456' ) );
+				$fresh = wc_get_order( $o->get_id() );
+				$this->assertSame( 'cancelled', $fresh->get_status() );
+				$this->assertFalse( \Aralia\Orders\LateHold::is_held( $fresh ) );
+				$log = $fresh->get_meta( '_ara_refund_log', true );
+				$this->assertSame( 'TX-H-dismiss', $log[0]['ref_wompi'] );
+				$this->assertSame( 'not_held', \Aralia\Orders\LateHold::dismiss( $o->get_id(), 'otra vez' ) );
+			}
+		}
+	}
+
+	public function test_a_second_transaction_on_the_reference_that_paid_does_not_overwrite_the_paying_attempt_and_an_earlier_one_is_kept(): void {
+		$o = $this->order();
+		WompiFixtures::mock_api(
+			array(
+				'TX-1'  => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-1B' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+			)
+		);
+		$this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'APPROVED', $this->cents() ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1B', 'APPROVED', $this->cents() ) ); // Misma referencia: widget reintentado.
+		$this->assertSame( 'double_charge', $res['body']['result'] );
+		$fresh   = wc_get_order( $o->get_id() );
+		$attempt = $fresh->get_meta( '_ara_attempts', true )[0];
+		$this->assertSame( 'TX-1', $attempt['transaction_id'], 'El intento que pagó conserva su transacción' );
+		$this->assertSame( array( 'TX-1B' ), $attempt['extra_transaction_ids'] );
+		$this->assertTrue( \Aralia\Orders\DoubleCharge::is_extra( $fresh, 'TX-1B' ) );
+	}
+
+	public function test_a_new_transaction_on_the_same_reference_of_an_unpaid_order_keeps_the_previous_id(): void {
+		$o = $this->order();
+		WompiFixtures::mock_api(
+			array(
+				'TX-D1' => array( 'DECLINED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-D2' => array( 'DECLINED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+			)
+		);
+		$this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-D1', 'DECLINED', $this->cents() ) );
+		$this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-D2', 'DECLINED', $this->cents() ) );
+		$attempt = wc_get_order( $o->get_id() )->get_meta( '_ara_attempts', true )[0];
+		$this->assertSame( 'TX-D2', $attempt['transaction_id'] );
+		$this->assertSame( array( 'TX-D1' ), $attempt['prior_transaction_ids'], 'La transacción anterior no se pierde' );
 	}
 
 	public function test_voiding_the_original_payment_while_an_extra_charge_is_open_keeps_the_order_paid_with_the_other(): void {
