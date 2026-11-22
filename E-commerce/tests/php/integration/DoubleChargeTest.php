@@ -168,4 +168,43 @@ final class DoubleChargeTest extends IsolatedTestCase {
 		DoubleCharge::handle( $o->get_id(), 'TX-EXTRA' );
 		$this->assertCount( 1, array_filter( $this->alerts, static fn( $a ) => 'duplicate_charge' === $a[0] ), 'Y no se repite después' );
 	}
+
+	public function test_an_alert_swallowed_by_the_real_listener_is_retried(): void {
+		$o       = $this->paid_order();
+		$calls   = 0;
+		$swallow = static function () use ( &$calls ): void {
+			++$calls;
+			do_action( 'aralia_alert_failed', 'duplicate_charge', '' ); // Lo que hace el oyente de Plugin al capturar la excepción.
+		};
+		remove_all_actions( 'aralia_alert' );
+		add_action( 'aralia_alert', $swallow );
+		DoubleCharge::handle( $o->get_id(), 'TX-SWALLOWED' );
+		$entries = DoubleCharge::for_order( wc_get_order( $o->get_id() ) );
+		$this->assertEmpty( $entries[0]['alerted_at'] ?? '', 'Una alerta no entregada no se marca como entregada' );
+		remove_action( 'aralia_alert', $swallow );
+		add_action(
+			'aralia_alert',
+			function ( $event, $ref ): void {
+				$this->alerts[] = array( (string) $event, (string) $ref );
+			},
+			10,
+			2
+		);
+		DoubleCharge::handle( $o->get_id(), 'TX-SWALLOWED' );
+		$this->assertCount( 1, array_filter( $this->alerts, static fn( $a ) => 'duplicate_charge' === $a[0] ) );
+		$this->assertNotEmpty( DoubleCharge::for_order( wc_get_order( $o->get_id() ) )[0]['alerted_at'] );
+	}
+
+	public function test_the_cap_drops_resolved_entries_before_open_ones(): void {
+		$o = $this->paid_order();
+		DoubleCharge::handle( $o->get_id(), 'OPEN-OLDEST' );
+		for ( $i = 0; $i < DoubleCharge::MAX; $i++ ) {
+			DoubleCharge::handle( $o->get_id(), 'R' . $i );
+			DoubleCharge::resolve( $o->get_id(), 'R' . $i, 'prueba' );
+		}
+		$order = wc_get_order( $o->get_id() );
+		$this->assertLessThanOrEqual( DoubleCharge::MAX, count( DoubleCharge::for_order( $order ) ) );
+		$this->assertTrue( DoubleCharge::is_extra( $order, 'OPEN-OLDEST' ), 'La entrada abierta más antigua sobrevive al tope' );
+		$this->assertSame( 'ab-c_1.2script', DoubleCharge::clean( "ab-c_1.2<script>\n" ), 'El id se sanea a los caracteres de un id de Wompi' );
+	}
 }

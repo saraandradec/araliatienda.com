@@ -442,9 +442,9 @@ final class EventHandler {
 			}
 			if ( 'cancelled' === $stored ) {
 				$this->note_transaction( $order, $reference, $tx_id, $status );
-				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) && (string) $order->get_meta( '_ara_late_after_reorder', true ) !== $tx_id ) {
+				if ( '' !== (string) $order->get_meta( '_ara_order_again_at', true ) && (string) $order->get_meta( '_ara_late_after_reorder', true ) !== \Aralia\Orders\DoubleCharge::clean( $tx_id ) ) {
 					$order->add_order_note( 'Pago tardío (transacción ' . substr( $tx_id, 0, 64 ) . ') en un pedido al que la clienta ya había vuelto con «Volver a mi carrito»: puede haber dos pedidos pagados. Ver runbook duplicate-charge.' );
-					$order->update_meta_data( '_ara_late_after_reorder', $tx_id );
+					$order->update_meta_data( '_ara_late_after_reorder', \Aralia\Orders\DoubleCharge::clean( $tx_id ) );
 					do_action( 'aralia_alert', 'late_after_reorder', 'pedido ' . $order->get_id() ); // La clienta ya volvió a su carrito: puede haber DOS pedidos pagados.
 				}
 				$created = $order->get_date_created() ? $order->get_date_created()->getTimestamp() : time();
@@ -497,7 +497,7 @@ final class EventHandler {
 					\Aralia\Orders\DoubleCharge::resolve_in( $order, $extra['tx_id'], 'Es la misma transaccion que el pago del pedido' );
 					continue;
 				}
-				if ( time() - $start > 60 ) {
+				if ( time() - $start > 30 ) {
 					return 'apply_failed'; // El candado dura 120 s: no se sigue consultando; lo que falte se verifica en el reintento.
 				}
 				$api = $client->transaction( $extra['tx_id'] );

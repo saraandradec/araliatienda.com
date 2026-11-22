@@ -30,7 +30,7 @@ final class DoubleCharge {
 	 * @return bool ¿Era nueva (se registró y se alertó)?
 	 */
 	public static function record( \WC_Order $order, string $tx_id ): bool {
-		$tx_id = substr( $tx_id, 0, 64 );
+		$tx_id = self::clean( $tx_id );
 		if ( '' === $tx_id ) {
 			return false;
 		}
@@ -41,15 +41,17 @@ final class DoubleCharge {
 				'tx_id' => $tx_id,
 				'at'    => gmdate( 'c' ),
 			);
-			$entries   = array_slice( $entries, -self::MAX );
+			$entries   = self::trim( $entries );
 			$order->update_meta_data( self::META, $entries );
 			$order->add_order_note( 'Posible doble cobro: la transacción ' . $tx_id . ' fue aprobada además del pago que ya tiene el pedido. Revisar en Wompi y seguir el runbook duplicate-charge.' );
 			$order->save();
 		}
 		foreach ( $entries as $i => $entry ) {
 			if ( $entry['tx_id'] === $tx_id && empty( $entry['alerted_at'] ) ) {
-				// La alerta se marca DESPUÉS de emitirla: si un canal falla y el procesamiento se reintenta, se vuelve a emitir (no se pierde).
-				do_action( 'aralia_alert', 'duplicate_charge', 'pedido ' . $order->get_id() );
+				// La alerta se marca DESPUÉS de emitirla y solo si se entregó: si un canal falla y el procesamiento se reintenta, se vuelve a emitir.
+				if ( ! self::emit( 'pedido ' . $order->get_id() ) ) {
+					return false;
+				}
 				$entries[ $i ]['alerted_at'] = gmdate( 'c' );
 				$order->update_meta_data( self::META, $entries );
 				$order->save();
@@ -67,6 +69,7 @@ final class DoubleCharge {
 	 * @return bool
 	 */
 	public static function handle( int $order_id, string $tx_id ): bool {
+		$tx_id = self::clean( $tx_id );
 		if ( $order_id <= 0 || '' === $tx_id ) {
 			return false;
 		}
@@ -81,7 +84,7 @@ final class DoubleCharge {
 			}
 		);
 		if ( ! $ran['ok'] ) {
-			do_action( 'aralia_alert', 'duplicate_charge', 'pedido ' . $order_id . ' sin registrar transaccion ' . substr( preg_replace( '/[^A-Za-z0-9_.-]/', '', $tx_id ) ?? '', 0, 64 ) ); // Mejor un aviso repetido que ninguno.
+			do_action( 'aralia_alert', 'duplicate_charge', 'pedido ' . $order_id . ' sin registrar transaccion ' . $tx_id ); // Mejor un aviso repetido que ninguno.
 		}
 		return $new;
 	}
@@ -94,7 +97,7 @@ final class DoubleCharge {
 	 * @return bool
 	 */
 	public static function is_extra( \WC_Order $order, string $tx_id ): bool {
-		return self::has( self::entries( $order ), substr( $tx_id, 0, 64 ) );
+		return self::has( self::entries( $order ), self::clean( $tx_id ) );
 	}
 
 	/**
@@ -131,7 +134,7 @@ final class DoubleCharge {
 	 * @return bool False si no existe ese cobro o ya estaba resuelto.
 	 */
 	public static function resolve_in( \WC_Order $order, string $tx_id, string $resolution ): bool {
-		$tx_id   = substr( $tx_id, 0, 64 );
+		$tx_id   = self::clean( $tx_id );
 		$entries = self::entries( $order );
 		foreach ( $entries as $i => $entry ) {
 			if ( $entry['tx_id'] === $tx_id && empty( $entry['resolved_at'] ) ) {
@@ -199,5 +202,56 @@ final class DoubleCharge {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Id de transacción saneado (solo caracteres de un id de Wompi) y truncado a 64.
+	 *
+	 * @param string $tx_id Id en bruto.
+	 * @return string
+	 */
+	public static function clean( string $tx_id ): string {
+		return substr( preg_replace( '/[^A-Za-z0-9_.-]/', '', $tx_id ) ?? '', 0, 64 );
+	}
+
+	/**
+	 * Aplica el tope descartando primero las entradas resueltas: una abierta nunca se pierde por antigüedad.
+	 *
+	 * @param array<int,array<string,mixed>> $entries Lista.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function trim( array $entries ): array {
+		$excess = count( $entries ) - self::MAX;
+		while ( $excess-- > 0 ) {
+			$drop = 0;
+			foreach ( $entries as $i => $entry ) {
+				if ( ! empty( $entry['resolved_at'] ) ) {
+					$drop = $i;
+					break;
+				}
+			}
+			array_splice( $entries, $drop, 1 );
+		}
+		return $entries;
+	}
+
+	/**
+	 * Emite la alerta y dice si se entregó (el oyente real de `Plugin` absorbe las excepciones y avisa con `aralia_alert_failed`).
+	 *
+	 * @param string $ref Referencia.
+	 * @return bool
+	 */
+	private static function emit( string $ref ): bool {
+		$failed = false;
+		$probe  = static function () use ( &$failed ): void {
+			$failed = true;
+		};
+		add_action( 'aralia_alert_failed', $probe );
+		try {
+			do_action( 'aralia_alert', 'duplicate_charge', $ref );
+		} finally {
+			remove_action( 'aralia_alert_failed', $probe );
+		}
+		return ! $failed;
 	}
 }

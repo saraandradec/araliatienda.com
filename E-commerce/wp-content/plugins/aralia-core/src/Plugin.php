@@ -140,6 +140,7 @@ final class Plugin {
 					// Una alerta mal escrita (evento fuera de la matriz) o un canal caído NUNCA debe impedir el cambio de estado de un pago que la
 					// emite: se registra (sin datos del pedido) y se levanta la alerta general de pagos.
 					error_log( '[aralia] alerta no entregada: ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+					do_action( 'aralia_alert_failed', (string) $event, (string) $ref ); // Quien necesite saber si se entregó (p. ej. DoubleCharge) reintenta.
 					if ( 'payment_mismatch' !== (string) $event ) {
 						try {
 							$alerts->raise( 'payment_mismatch', 'alerta no entregada: ' . substr( (string) $event, 0, 40 ) );
