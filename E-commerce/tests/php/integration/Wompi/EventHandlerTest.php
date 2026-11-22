@@ -1053,6 +1053,112 @@ final class EventHandlerTest extends DatabaseTestCase {
 		$this->assertNotContains( true, $held, 'La consulta a la API no se hace con el candado del pedido tomado (§8d)' );
 	}
 
+	/**
+	 * Cuenta las consultas a la API de una transacción y si el candado del pedido estaba tomado en cada una.
+	 *
+	 * @param \WC_Order $o  Pedido.
+	 * @param string    $tx Transacción.
+	 * @param callable|null $on_call Se ejecuta en cada consulta (para simular el paso del tiempo).
+	 * @return \ArrayObject<int,bool>
+	 */
+	private function watch_lookups( \WC_Order $o, string $tx, ?callable $on_call = null ): \ArrayObject {
+		$held = new \ArrayObject();
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, $args, $url ) use ( $held, $o, $tx, $on_call ) {
+				if ( false !== strpos( (string) $url, '/' . $tx ) ) {
+					$held[] = \Aralia\Orders\Expiry::held_here( $o->get_id() );
+					if ( null !== $on_call ) {
+						$on_call();
+					}
+				}
+				return $pre;
+			},
+			5,
+			3
+		);
+		return $held;
+	}
+
+	public function test_no_prefetch_happens_when_the_voided_transaction_is_an_extra_charge_or_the_order_has_none_open(): void {
+		$o = $this->paid_with_extras( array( 'TX-2' ) );
+		remove_all_filters( 'pre_http_request' );
+		$held = $this->watch_lookups( $o, 'TX-2' );
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 2 ), 'TX-2', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_extra', $res['body']['result'] );
+		$this->assertCount( 1, $held, 'Solo la verificación del propio evento: sin consultas de más a otros cobros' );
+	}
+
+	public function test_a_prefetch_that_could_not_verify_is_not_asked_again_with_the_lock_taken(): void {
+		$o = $this->paid_with_extras( array( 'TX-2' ) );
+		remove_all_filters( 'pre_http_request' );
+		$held = $this->watch_lookups( $o, 'TX-2' );
+		WompiFixtures::mock_api( array( 'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ), 'TX-2' => 'down' ) );
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 500, $res['status'] );
+		$this->assertSame( array( false ), $held->getArrayCopy(), 'Una sola consulta, sin candado: no se repite dentro' );
+	}
+
+	public function test_a_stale_prefetch_is_asked_again_with_the_lock_taken_before_swapping(): void {
+		$o = $this->paid_with_extras( array( 'TX-2' ) );
+		remove_all_filters( 'pre_http_request' );
+		$advanced = false;
+		$held     = $this->watch_lookups(
+			$o,
+			'TX-2',
+			static function () use ( &$advanced ): void {
+				if ( ! $advanced ) {
+					$advanced = true;
+					\Aralia\Support\Clock::advance( 11 ); // Pasa más de PREFETCH_MAX_AGE entre la consulta y la decisión.
+				}
+			}
+		);
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) );
+		\Aralia\Support\Clock::reset();
+		$this->assertSame( 'voided_original_swapped', $res['body']['result'] );
+		$this->assertSame( array( false, true ), $held->getArrayCopy(), 'Primero sin candado; como quedó vieja, otra vez con el candado' );
+	}
+
+	public function test_an_extra_charge_registered_after_the_prefetch_is_asked_inside_the_lock(): void {
+		$o = $this->paid_with_extras( array( 'TX-2' ) );
+		remove_all_filters( 'pre_http_request' );
+		$late     = false;
+		$held_tx3 = $this->watch_lookups( $o, 'TX-3' );
+		$this->watch_lookups(
+			$o,
+			'TX-2',
+			static function () use ( &$late, $o ): void {
+				if ( ! $late ) {
+					$late = true;
+					\Aralia\Orders\DoubleCharge::handle( $o->get_id(), 'TX-3' ); // Llega un cobro de más mientras el guard consulta, antes del candado.
+				}
+			}
+		);
+		WompiFixtures::mock_api(
+			array(
+				'TX-1' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 1 ) ),
+				'TX-2' => array( 'VOIDED', $this->cents(), 'COP', $this->ref( $o, 2 ) ),
+				'TX-3' => array( 'APPROVED', $this->cents(), 'COP', $this->ref( $o, 3 ) ),
+			)
+		);
+		$res = $this->send( WompiFixtures::event( $this->ref( $o, 1 ), 'TX-1', 'VOIDED', $this->cents() ) );
+		$this->assertSame( 'voided_original_swapped', $res['body']['result'] );
+		$this->assertSame( 'TX-3', wc_get_order( $o->get_id() )->get_transaction_id() );
+		$this->assertSame( array( true ), $held_tx3->getArrayCopy(), 'El cobro que no estaba en la consulta previa se verifica con el candado tomado' );
+	}
+
 	public function test_the_swap_picks_only_an_extra_that_is_still_approved_and_falls_back_to_the_refund_when_none_is(): void {
 		$o = $this->paid_with_extras( array( 'TX-2', 'TX-3' ) );
 		remove_all_filters( 'pre_http_request' );

@@ -215,7 +215,7 @@ final class DoubleCharge {
 	}
 
 	/**
-	 * Aplica el tope descartando primero las entradas resueltas: una abierta nunca se pierde por antigüedad.
+	 * Aplica el tope descartando primero las entradas resueltas. Si TODAS están abiertas (más de MAX cobros de más sin resolver, inverosímil) se descarta la más antigua.
 	 *
 	 * @param array<int,array<string,mixed>> $entries Lista.
 	 * @return array<int,array<string,mixed>>

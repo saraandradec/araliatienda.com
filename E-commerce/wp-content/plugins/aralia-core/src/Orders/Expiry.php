@@ -97,7 +97,14 @@ final class Expiry {
 		if ( $order_id <= 0 ) {
 			return;
 		}
-		if ( ! self::lock( $order_id ) ) {
+		$got = false;
+		try {
+			$got = self::lock( $order_id );
+		} catch ( \LogicException $e ) {
+			// Ejecutado de forma síncrona con el candado de este pedido ya tomado por este mismo proceso: se trata como «ocupado» (se reprograma) y se deja rastro.
+			error_log( '[aralia] vencimiento con el candado ya tomado: ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		}
+		if ( ! $got ) {
 			// Otro proceso (webhook, order-pay) tiene el candado: no se pierde la acción, se reprograma en 1 minuto.
 			$order = wc_get_order( $order_id );
 			$born  = $order instanceof \WC_Order && $order->get_date_created() ? $order->get_date_created()->getTimestamp() : Clock::now();

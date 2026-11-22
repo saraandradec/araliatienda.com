@@ -63,4 +63,27 @@ final class OrderLockTest extends IsolatedTestCase {
 		$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $key, time() . ':otro' ) ); // phpcs:ignore WordPress.DB
 		$this->assertFalse( OrderLock::acquire( self::ID, 1 ), 'Otro proceso lo tiene: es «ocupado», no un error de programación' );
 	}
+
+	public function test_the_expiry_run_with_the_lock_already_held_here_is_rescheduled_instead_of_throwing(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Pieza' );
+		$product->set_regular_price( '10000' );
+		$product->save();
+		$order = wc_create_order();
+		$order->add_product( $product, 1 );
+		$order->set_payment_method( 'wompi' );
+		$order->calculate_totals();
+		$order->save();
+		$id = $order->get_id();
+		$this->assertTrue( OrderLock::acquire( $id ) );
+		try {
+			Expiry::run( $id ); // No debe lanzar: el candado «ya lo tengo yo» se trata como ocupado.
+			$this->assertNotFalse( as_next_scheduled_action( Expiry::HOOK, array( $id ), Expiry::GROUP ), 'Se reprograma, no se pierde el vencimiento' );
+		} finally {
+			OrderLock::release( $id );
+			as_unschedule_all_actions( Expiry::HOOK, array( $id ), Expiry::GROUP );
+			$order->delete( true );
+			wp_delete_post( $product->get_id(), true );
+		}
+	}
 }

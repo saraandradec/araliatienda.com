@@ -47,11 +47,17 @@ final class EventHandler {
 	private const VERIFY_BUDGET = 30;
 
 	/**
-	 * Consultas a la API hechas ANTES de tomar el candado del pedido (contracts/rest-api.md §8d): id de transacción => respuesta, o null si no se
-	 * pudo verificar. `apply()` las usa en lugar de llamar a la API con el candado tomado; lo que falte (ruta de la conciliación, o un cobro
+	 * Antigüedad máxima (segundos) de una respuesta consultada antes del candado: si es más vieja, se vuelve a consultar con el candado
+	 * tomado (un cobro anulado en Wompi entre tanto no debe terminar como el pago del pedido).
+	 */
+	private const PREFETCH_MAX_AGE = 10;
+
+	/**
+	 * Consultas a la API hechas ANTES de tomar el candado del pedido (contracts/wompi-integration.md §3, paso 6): id de transacción => respuesta
+	 * (o null si no se pudo verificar) y el instante de la consulta. `apply()` las usa en lugar de llamar a la API con el candado tomado; lo que falte (ruta de la conciliación, o un cobro
 	 * registrado entre tanto) se consulta en el momento, con el mismo presupuesto.
 	 *
-	 * @var array<string,array<string,mixed>|null>
+	 * @var array<string,array{api:array<string,mixed>|null,at:int}>
 	 */
 	private array $prefetched = array();
 
@@ -127,6 +133,7 @@ final class EventHandler {
 	 * @return array{status:int,body:array<string,mixed>}
 	 */
 	private function process( string $raw, string $header_checksum ): array {
+		$this->prefetched = array(); // Nunca se arrastran respuestas de otro evento si se reutiliza la instancia.
 		// Sin aralia-core (máquina de estados, candado, alertas) no se toca ningún pedido: Wompi reintenta cuando vuelva.
 		if ( ! class_exists( '\\Aralia\\Orders\\StateMachine' ) || ! class_exists( '\\Aralia\\Orders\\Expiry' ) || ! class_exists( '\\Aralia\\Orders\\PartialStock' ) ) {
 			return $this->reply( 503, 'core_missing' );
@@ -278,7 +285,9 @@ final class EventHandler {
 
 		// Las consultas a la API de los cobros de más abiertos se hacen ANTES del candado: con él tomado, cada llamada (hasta 8 s) bloquearía el
 		// vencimiento, order-pay y los demás eventos del pedido.
-		if ( 'VOIDED' === $api['status'] ) {
+		// Solo cuando `apply()` puede llegar a la rama del intercambio: la transacción anulada es la que pagó el pedido y hay cobros de más abiertos.
+		// El pedido se lee sin candado: es una pista; `apply()` decide con el pedido recargado bajo el candado.
+		if ( 'VOIDED' === $api['status'] && '' !== (string) $order->get_transaction_id() && (string) $tx['id'] === (string) $order->get_transaction_id() && \Aralia\Orders\DoubleCharge::has_open( $order ) ) {
 			$this->prefetch_open_extras( $order, (string) $tx['id'], $client );
 		}
 
@@ -307,7 +316,8 @@ final class EventHandler {
 				$fresh  = \Aralia\Orders\OrderStore::fresh( $order->get_id() );
 				$result = $fresh instanceof \WC_Order ? $this->apply( $fresh, $reference, (string) $tx['id'], $api['status'] ) : 'order_missing';
 			} catch ( \Throwable $e ) {
-				unset( $e );
+				// Se deja rastro de la clase (sin mensaje: puede llevar datos del pedido): un `LogicException` aquí es un candado reentrante (M3).
+				error_log( '[aralia] apply_failed: ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 				$result = 'apply_failed';
 			}
 			if ( in_array( $result, array( 'apply_failed', 'order_missing', 'blocked_payment' ), true ) ) {
@@ -364,7 +374,11 @@ final class EventHandler {
 			if ( time() - $start > self::VERIFY_BUDGET ) {
 				return; // Lo que falte lo consulta `apply()` o el reintento.
 			}
-			$this->prefetched[ $extra['tx_id'] ] = $client->transaction( $extra['tx_id'] );
+			$asked_at                            = \Aralia\Support\Clock::now(); // ANTES de la llamada: una respuesta lenta cuenta como más vieja, no más fresca.
+			$this->prefetched[ $extra['tx_id'] ] = array(
+				'api' => $client->transaction( $extra['tx_id'] ),
+				'at'  => $asked_at,
+			);
 		}
 	}
 
@@ -448,6 +462,7 @@ final class EventHandler {
 	 * @return string Acción tomada.
 	 */
 	public function apply_verified( \WC_Order $order, string $reference, string $tx_id, string $status ): string {
+		$this->prefetched = array(); // La conciliación consulta dentro del candado: nada previo que reutilizar.
 		return $this->apply( $order, $reference, $tx_id, $status );
 	}
 
@@ -540,8 +555,9 @@ final class EventHandler {
 					\Aralia\Orders\DoubleCharge::resolve_in( $order, $extra['tx_id'], 'Es la misma transaccion que el pago del pedido' );
 					continue;
 				}
-				if ( array_key_exists( $extra['tx_id'], $this->prefetched ) ) {
-					$api = $this->prefetched[ $extra['tx_id'] ]; // Ya consultada fuera del candado.
+				$cached = $this->prefetched[ $extra['tx_id'] ] ?? null;
+				if ( null !== $cached && \Aralia\Support\Clock::now() - $cached['at'] <= self::PREFETCH_MAX_AGE ) {
+					$api = $cached['api']; // Consultada fuera del candado y todavía reciente.
 				} else {
 					if ( time() - $start > self::VERIFY_BUDGET ) {
 						return 'apply_failed'; // El candado dura 120 s: no se sigue consultando; lo que falte se verifica en el reintento.

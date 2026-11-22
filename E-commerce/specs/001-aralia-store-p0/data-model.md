@@ -97,8 +97,8 @@ Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_
 | `age_declared`, `terms_version`, `newsletter_optin` | campos adicionales | C |
 | Envío (`aralia_city_rate`) | WC shipping line | P |
 | Total | calculado en servidor | — |
-| Intentos de pago | meta `_ara_attempts` (lista de {n, reference `<order_id>-<n>`, transaction_id? (verificado), hint_transaction_ids? (hasta 3 pistas por pedido del widget sin verificar; nunca se expulsan), hint_at? (llegada de la primera pista), status, at (creación; no se reescribe), declined_at?}); huella de la sesión que creó el pedido en `_ara_session_hash` (HMAC, no el id); metas de la conciliación: `_ara_recon_at` (última revisión), `_ara_recon_last` (último resultado anotado: `tx|estado|resultado`), `_ara_old_payment_alerted` y `_ara_deferred_alerted` (alerta ya emitida) | C |
-| Vencimiento propio | meta `_ara_expires_at` (UTC; creación + 30 min, extensible hasta + 2 h) | — |
+| Intentos de pago | meta `_ara_attempts` (lista de {n, banderas `decline_recorded` / `decline_counted` (rechazo ya contado en el límite por origen / ya alertado y con correo encolado), reference `<order_id>-<n>`, transaction_id? (verificado), hint_transaction_ids? (hasta 3 pistas por pedido del widget sin verificar; nunca se expulsan), hint_at? (llegada de la primera pista), status, at (creación; no se reescribe), declined_at?}); huella de la sesión que creó el pedido en `_ara_session_hash` (HMAC, no el id); metas de la conciliación: `_ara_recon_at` (última revisión), `_ara_recon_last` (último resultado anotado: `tx|estado|resultado`), `_ara_old_payment_alerted` y `_ara_deferred_alerted` (alerta ya emitida) | C |
+| Vencimiento propio | meta `_ara_expires_at` (UTC; creación + 30 min, extensible hasta + 2 h); `_ara_widget_extended` (la extensión única de +5 min con el widget abierto ya se usó) | — |
 | Analítica | meta `_ara_ga_client_id`, `_ara_fbp`, `_ara_fbc`, `_ara_purchase_sent` | C |
 | Reembolso/reversión manual | meta `_ara_refund_log` (lista de {tipo: refund_total, refund_partial, reversal; monto, fecha, motivo, ref_wompi, usuario}) | C |
 | Cobros de más (T064) | meta `_ara_double_charges` (lista de {tx_id (saneado `[A-Za-z0-9_.-]`, ≤ 64), at, alerted_at?, resolved_at?, resolution?}; una entrada por transacción, tope 50 que descarta primero las resueltas) | — |
@@ -129,7 +129,7 @@ Meta propia: `_ara_group_id` (uuid), `_ara_set_id`, `_ara_set_kind`, `_ara_tone_
 | cualquier pagado | (sin cambio) | APPROVED verificado de **otro intento** (o de otra transacción de la misma referencia) del mismo pedido | `DoubleCharge::record` (resultado `double_charge`): entrada en `_ara_double_charges`, nota y alerta crítica `duplicate_charge` UNA vez por transacción; runbook `duplicate-charge` |
 | `processing`, `ara-packed` | `refunded` | Evento VOIDED válido de la transacción que pagó, sin otro cobro aprobado (anulación hecha por Sara en Wompi) | Alerta; registro automático en `_ara_refund_log` (`voided_refunded`) |
 | cualquier pagado | (sin cambio) | Evento VOIDED válido de una transacción que NO pagó el pedido | Nota (`voided_other_attempt`); si estaba en `_ara_double_charges` se marca resuelta (`voided_extra`) |
-| cualquier pagado | (sin cambio; cambia `transaction_id`) | Evento VOIDED de la transacción que pagó mientras otro cobro de más SIGUE aprobado en la API (verificado: estado, monto, moneda y referencia) | La otra pasa a ser el pago del pedido (`voided_original_swapped`); alerta `payment_voided`. Las consultas a la API se hacen ANTES del candado (§8d); si no se puede verificar, `apply_failed` y Wompi reintenta |
+| cualquier pagado | (sin cambio; cambia `transaction_id`) | Evento VOIDED de la transacción que pagó mientras otro cobro de más SIGUE aprobado en la API (verificado: estado, monto, moneda y prefijo de referencia `<pedido>-`, no el intento exacto) | La otra pasa a ser el pago del pedido (`voided_original_swapped`); alerta `payment_voided`. Las consultas a la API se hacen ANTES del candado (`wompi-integration.md` §3 paso 6; se repiten con el candado si tienen más de 10 s, faltan o el VOIDED llega por `apply_verified`); si no se puede verificar, `apply_failed` y Wompi reintenta |
 | `processing` o posterior | `cancelled` / `pending` | Evento DECLINED / ERROR posterior | **Bloqueada** + alerta (no hay retroceso) |
 
 Estados "pagados" para WooCommerce: `processing`, `ara-nostock`, `ara-packed`, `ara-shipped`, `completed` (R-05).
@@ -141,10 +141,10 @@ Estados "pagados" para WooCommerce: `processing`, `ara-nostock`, `ara-packed`, `
 | `aralia_payment_declined` | (order_id, reference) | guard (`EventHandler`), con el candado del pedido tomado | `PaymentMail` (correo «Pago rechazado») |
 | `aralia_order_expired` | (order_id) | `Expiry`, tras cancelar | `PaymentMail` (correo «Reserva vencida», salvo `_ara_cancel_reason = order_again`) |
 | `aralia_order_nostock` | (order_id, faltantes) | `PartialStock` | T132 («Pagado sin stock») |
-| `aralia_blocked_transition` | (order_id, desde, hacia) | `StateMachine`, guard, `PartialStock` | alerta `blocked_transition` |
+| `aralia_blocked_transition` | (order_id, desde, hacia) | `StateMachine`, guard, `PartialStock` | `AuditLog::on_blocked_transition` (la alerta `blocked_transition` la levanta quien dispara el gancho) |
 | `aralia_send_order_mail` | (order_id, tipo, referencia, intento) | `PaymentMail` (Action Scheduler, grupo `aralia`) | `PaymentMail::deliver` |
 
-**Regla del candado (M3)**: el candado por pedido (`OrderLock`/`Expiry::lock`, opción `aralia_exp_lock_<id>`) NO es reentrante. Pedirlo dos veces en el mismo proceso lanza `LogicException` (antes esperaba 1 s y devolvía «ocupado»). Los ganchos que corren con el candado tomado (los tres primeros de la tabla y las transiciones de estado) solo pueden encolar (Action Scheduler): ni `OrderLock` ni HTTP síncrono.
+**Regla del candado (M3)**: el candado por pedido (`OrderLock`/`Expiry::lock`, opción `aralia_exp_lock_<id>`) NO es reentrante. Pedirlo dos veces en el mismo proceso lanza `LogicException` (antes esperaba 1 s y devolvía «ocupado»). Los ganchos que corren con el candado tomado (`aralia_alert`, `aralia_payment_declined`, `aralia_order_expired`, `aralia_blocked_transition`, `aralia_order_nostock` y las transiciones de estado) solo pueden encolar (Action Scheduler): ni `OrderLock` ni HTTP síncrono.
 
 ### Reserva de stock
 Descuento al crear el pedido y devolución al cancelarlo, con vencimiento propio por pedido (R-06). La reserva nativa de `wc_reserved_stock` solo protege la carrera durante el checkout.
