@@ -159,6 +159,7 @@ final class Plugin {
 		\Aralia\Orders\Statuses::register();
 		\Aralia\Orders\StateMachine::register();
 		\Aralia\Orders\StockOnCreate::register( static fn() => $crypto ? new \Aralia\Security\AbuseLimits( $limiter, $crypto ) : null );
+		\Aralia\Cart\CartRules::register( static fn() => $crypto ? new \Aralia\Security\AbuseLimits( $limiter, $crypto ) : null );
 		\Aralia\Orders\Expiry::register();
 		\Aralia\Rest\PaymentAttempt::register();
 		\Aralia\Rest\OrderStatus::register();
