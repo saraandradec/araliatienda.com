@@ -49,8 +49,8 @@ final class MigrationsTest extends DatabaseTestCase {
 		$result = ( new Migrator() )->run();
 
 		$this->assertSame( '', $result['error'] );
-		$this->assertSame( array( 1, 2 ), $result['applied'] );
-		$this->assertSame( 2, ( new Migrator() )->current_version() );
+		$this->assertSame( array( 1, 2, 3 ), $result['applied'] );
+		$this->assertSame( 3, ( new Migrator() )->current_version() );
 		foreach ( Migrator::tables() as $name ) {
 			$this->assertSame( $name, $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $name ) ) ), "Falta $name" );
 		}
@@ -216,7 +216,7 @@ final class MigrationsTest extends DatabaseTestCase {
 		$other->query( "SELECT RELEASE_LOCK('" . $other->real_escape_string( $name ) . "')" );
 		$other->close();
 		$this->assertSame( '', $result['error'], 'Si la migración ya está hecha, no obtener el candado no es un fallo' );
-		$this->assertSame( 2, $result['version'] );
+		$this->assertSame( 3, $result['version'] );
 		$this->assertFalse( get_option( Migrator::OPTION_ERROR ), 'No debe quedar un error obsoleto' );
 	}
 
@@ -227,7 +227,7 @@ final class MigrationsTest extends DatabaseTestCase {
 		wp_cache_set( 'alloptions', array_merge( wp_load_alloptions(), array( Migrator::OPTION_VERSION => '0' ) ), 'options' );
 		wp_cache_set( Migrator::OPTION_VERSION, '0', 'options' );
 		$this->assertSame( 0, ( new Migrator() )->current_version(), 'La caché vieja es lo que ve get_option' );
-		$this->assertSame( '2', $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", Migrator::OPTION_VERSION ) ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( '3', $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", Migrator::OPTION_VERSION ) ) ); // phpcs:ignore WordPress.DB
 
 		$result = ( new Migrator() )->run();
 
@@ -306,8 +306,8 @@ final class MigrationsTest extends DatabaseTestCase {
 
 		$result = ( new Migrator() )->run();
 
-		$this->assertSame( 2, $result['version'] );
-		$this->assertSame( 2, ( new Migrator() )->current_version(), 'La caché vieja se refrescó' );
+		$this->assertSame( 3, $result['version'] );
+		$this->assertSame( 3, ( new Migrator() )->current_version(), 'La caché vieja se refrescó' );
 	}
 
 	public function test_contact_is_nullable_so_it_can_be_anonymized_keeping_the_proof_of_consent(): void {

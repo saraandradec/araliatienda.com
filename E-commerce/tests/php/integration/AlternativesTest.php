@@ -7,6 +7,7 @@
 
 namespace Aralia\Tests\Integration;
 
+use Aralia\Cart\SideCart;
 use Aralia\Catalog\Alternatives;
 use Aralia\Tests\Support\IsolatedTestCase;
 
@@ -125,6 +126,28 @@ final class AlternativesTest extends IsolatedTestCase {
 		$this->publish( $parent );
 		\WC_Product_Variable::sync( $parent );
 		return array( $parent, $vars );
+	}
+
+	public function test_cart_line_offers_a_public_alternative_only_when_stock_is_missing(): void {
+		$this->ensure_attribute( 'color' );
+		$cat       = $this->term( 'Labiales carrito', 'product_cat' );
+		$color     = 'color-carrito-' . wp_rand( 1000, 9999 );
+		$subject   = $this->simple( $cat, $color, 0, '40000', false );
+		$protected = $this->simple( $cat, $color, 20 );
+		$public    = $this->simple( $cat, $color, 10 );
+		wp_update_post( array( 'ID' => $protected->get_id(), 'post_password' => 'fixture' ) );
+
+		$this->assertSame( array( 'unavailable' => false ), SideCart::line( array( 'data' => $public, 'quantity' => 1 ) ) );
+		$this->assertSame(
+			array(
+				'unavailable' => true,
+				'alternative' => array(
+					'name' => $public->get_name(),
+					'url'  => $public->get_permalink(),
+				),
+			),
+			SideCart::line( array( 'data' => $subject, 'quantity' => 1 ) )
+		);
 	}
 
 	public function test_it_offers_pieces_of_the_same_subcategory_and_color_with_stock_ordered_by_sales(): void {

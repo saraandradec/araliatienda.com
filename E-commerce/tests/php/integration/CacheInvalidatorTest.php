@@ -79,6 +79,14 @@ final class CacheInvalidatorTest extends IsolatedTestCase {
 		$parent->delete( true );
 	}
 
+	public function test_password_changes_purge_the_public_product_tag(): void {
+		$product = $this->make_product();
+		$cache   = new CacheInvalidator();
+		$cache->register();
+		wp_update_post( array( 'ID' => $product->get_id(), 'post_password' => 'fixture' ) );
+		$this->assertContains( 'ara_p_' . $product->get_id(), $cache->flush() );
+	}
+
 	public function test_purge_dispatches_to_litespeed_and_the_cdn_and_drops_malformed_tags(): void {
 		$done = ( new CacheInvalidator() )->purge_tags( array( 'ara_p_1', 'ara_p_1', 'ara_home', 'otra_cosa', 'ara_', "ara_x'; DROP", 'ARA_UP', '', 'ara_' . str_repeat( 'a', 50 ) ) );
 		$this->assertSame( array( 'ara_p_1', 'ara_home' ), $done );

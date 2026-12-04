@@ -173,7 +173,7 @@ final class ThemeTest extends IsolatedTestCase {
 		foreach ( \Aralia\Catalog\Taxonomies::SECTIONS as $slug => $name ) {
 			$this->assertStringContainsString( "/secciones/$slug/", $header, $name );
 		}
-		foreach ( array( 'wp:search', 'woocommerce/customer-account', 'woocommerce/mini-cart' ) as $block ) {
+		foreach ( array( 'wp:search', 'woocommerce/customer-account', 'aralia/side-cart' ) as $block ) {
 			$this->assertStringContainsString( $block, $header, "FR-001: $block" );
 		}
 	}
@@ -339,6 +339,10 @@ final class ThemeTest extends IsolatedTestCase {
 
 	public function test_block_templates_use_registered_blocks_and_point_to_existing_parts(): void {
 		$registry = \WP_Block_Type_Registry::get_instance();
+		if ( ! $registry->is_registered( 'aralia/home' ) ) {
+			require_once $this->dir() . '/inc/home.php';
+			aralia_home_blocks();
+		}
 		$walk     = function ( array $blocks, string $file ) use ( &$walk, $registry ): void {
 			foreach ( $blocks as $block ) {
 				$name = (string) ( $block['blockName'] ?? '' );

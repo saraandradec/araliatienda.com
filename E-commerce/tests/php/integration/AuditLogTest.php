@@ -498,9 +498,9 @@ final class AuditLogTest extends SecurityTestCase {
 		$uid = wp_insert_user( array( 'user_login' => 'variante' . wp_rand(), 'user_pass' => wp_generate_password(), 'user_email' => 'variante' . wp_rand() . '@example.com', 'role' => 'customer' ) );
 		$alerts = array();
 		$prefix = $wpdb->get_blog_prefix();
-		$key    = str_replace( '{p}', $prefix, $variant );
+		$key    = strtr( $variant, array( '{p}' => $prefix, '{P}' => strtoupper( $prefix ) ) );
 		update_user_meta( $uid, $key, array( 'administrator' => true ) );
-		$this->assertNotEmpty( $alerts, "La clave '$key' escribe la misma fila que wp_capabilities y debe alertar" );
+		$this->assertNotEmpty( $alerts, "La clave '$key' escribe la misma fila que {$prefix}capabilities y debe alertar" );
 		wp_delete_user( $uid );
 	}
 
@@ -509,8 +509,8 @@ final class AuditLogTest extends SecurityTestCase {
 	 */
 	public static function provide_key_variants(): array {
 		return array(
-			'mayúsculas'            => array( 'WP_CAPABILITIES' ),
-			'mixto'                 => array( 'Wp_Capabilities' ),
+			'mayúsculas'            => array( '{P}CAPABILITIES' ),
+			'mixto'                 => array( '{p}Capabilities' ),
 			'espacio final'         => array( '{p}capabilities ' ),
 			'exacta'                => array( '{p}capabilities' ),
 		);

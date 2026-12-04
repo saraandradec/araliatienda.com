@@ -20,7 +20,8 @@ final class TurnstileTest extends SecurityTestCase {
 
 	protected function tear_down() {
 		foreach ( $this->registered as $ts ) {
-			remove_action( 'woocommerce_store_api_checkout_update_order_from_request', array( $ts, 'on_checkout' ) );
+			remove_action( 'woocommerce_store_api_checkout_update_customer_from_request', array( $ts, 'on_checkout' ) );
+			remove_action( 'woocommerce_store_api_checkout_update_order_from_request', array( $ts, 'on_existing_checkout_order' ) );
 			remove_action( 'woocommerce_after_checkout_validation', array( $ts, 'on_classic_checkout' ) );
 			remove_action( 'woocommerce_blocks_loaded', array( $ts, 'register_extension' ) );
 		}
@@ -198,7 +199,7 @@ final class TurnstileTest extends SecurityTestCase {
 		$ts = new Turnstile( 's' );
 		$this->registered[] = $ts;
 		$ts->register();
-		$this->assertNotFalse( has_action( 'woocommerce_store_api_checkout_update_order_from_request', array( $ts, 'on_checkout' ) ) );
+		$this->assertNotFalse( has_action( 'woocommerce_store_api_checkout_update_customer_from_request', array( $ts, 'on_checkout' ) ) );
 		$this->assertNotFalse( has_action( 'woocommerce_after_checkout_validation', array( $ts, 'on_classic_checkout' ) ) );
 		$this->assertFalse( has_action( 'woocommerce_blocks_loaded', array( $ts, 'register_extension' ) ), 'No se espera a un hook que ya pasó' );
 	}

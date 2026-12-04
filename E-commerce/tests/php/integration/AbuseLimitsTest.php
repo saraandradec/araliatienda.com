@@ -7,6 +7,7 @@
 
 namespace Aralia\Tests\Integration;
 
+use Aralia\Checkout\AbuseGuard;
 use Aralia\Database\Migrator;
 use Aralia\Security\AbuseLimits;
 use Aralia\Security\RateLimiter;
@@ -23,6 +24,26 @@ final class AbuseLimitsTest extends SecurityTestCase {
 	 */
 	private function limits( array $pending = array() ): AbuseLimits {
 		return new AbuseLimits( new RateLimiter(), $this->crypto(), static fn( string $kind ): int => $pending[ $kind ] ?? 0 );
+	}
+
+	public function test_checkout_blocks_a_third_pending_order_on_the_customer_hook(): void {
+		$cart = WC()->cart;
+		WC()->cart = new \WC_Cart();
+		$customer = new \WC_Customer();
+		$customer->set_billing_phone( self::PHONE );
+		$customer->set_billing_email( self::MAIL );
+		$guard = new AbuseGuard( fn() => $this->limits( array( 'phone' => 2 ) ) );
+		$guard->register();
+		$hook = 'woocommerce_store_api_checkout_update_customer_from_request';
+		try {
+			$guard->check( $customer, new \WP_REST_Request( 'PUT', '/wc/store/v1/checkout' ) );
+			$this->assertSame( 5, has_action( $hook, array( $guard, 'check' ) ) );
+			$this->expectException( \Automattic\WooCommerce\StoreApi\Exceptions\RouteException::class );
+			$this->expectExceptionCode( 429 );
+			$guard->check( $customer, new \WP_REST_Request( 'POST', '/wc/store/v1/checkout' ) );
+		} finally {
+			WC()->cart = $cart;
+		}
 	}
 
 	public function test_a_clean_attempt_is_allowed(): void {
@@ -143,6 +164,26 @@ final class AbuseLimitsTest extends SecurityTestCase {
 			$allowed += $limits->coupon_attempt( 'sesion-' . $i, self::IP )['allowed'] ? 1 : 0;
 		}
 		$this->assertSame( AbuseLimits::COUPON_ATTEMPTS_PER_IP, $allowed, 'Cambiar de sesión en cada intento no da intentos ilimitados: hay un tope por IP' );
+	}
+
+	public function test_a_verified_coupon_challenge_resumes_a_valid_session_without_resetting_its_limit(): void {
+		$limits = $this->limits();
+		$verified = 0;
+		$verify = static function () use ( &$verified ): bool {
+			++$verified;
+			return true;
+		};
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS_PER_IP; ++$i ) {
+			$this->assertTrue( $limits->coupon_attempt( 'otra-sesion-' . $i, self::IP, $verify )['allowed'] );
+		}
+		$this->assertSame( 0, $verified );
+		$this->assertFalse( $limits->coupon_attempt( '', self::IP, $verify )['allowed'] );
+		$this->assertSame( 0, $verified );
+		$this->assertTrue( $limits->coupon_attempt( 'sesion-valida', self::IP )['ip_limited'] );
+		for ( $i = 0; $i < AbuseLimits::COUPON_ATTEMPTS; ++$i ) {
+			$this->assertTrue( $limits->coupon_attempt( 'sesion-valida', self::IP, $verify )['allowed'] );
+		}
+		$this->assertFalse( $limits->coupon_attempt( 'sesion-valida', self::IP, $verify )['allowed'] );
 	}
 
 	public function test_email_aliases_count_as_the_same_mailbox_for_the_pending_limit(): void {

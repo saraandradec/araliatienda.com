@@ -26,7 +26,7 @@ final class PluginBootTest extends IsolatedTestCase {
 
 		Plugin::instance()->maybe_migrate();
 		$this->assertFalse( $migrator->is_pending() );
-		$this->assertSame( 2, $migrator->current_version() );
+		$this->assertSame( 3, $migrator->current_version() );
 
 		// Sin pendientes no debe ni intentar migrar: un migrador falso cuenta las llamadas a run().
 		$fake = new class() extends \Aralia\Database\Migrator {
@@ -152,7 +152,7 @@ final class PluginBootTest extends IsolatedTestCase {
 			'caché: etiquetas'       => array( 'wp', \Aralia\Cache\CacheInvalidator::class, 'on_wp' ),
 			'mantenimiento horario'  => array( \Aralia\Support\Maintenance::HOURLY, \Aralia\Support\Maintenance::class, 'on_hourly' ),
 			'mantenimiento diario'   => array( \Aralia\Support\Maintenance::DAILY, \Aralia\Support\Maintenance::class, 'on_daily' ),
-			'turnstile: bloques'     => array( 'woocommerce_store_api_checkout_update_order_from_request', \Aralia\Security\Turnstile::class, 'on_checkout' ),
+			'turnstile: bloques'     => array( 'woocommerce_store_api_checkout_update_customer_from_request', \Aralia\Security\Turnstile::class, 'on_checkout' ),
 			'turnstile: clásico'     => array( 'woocommerce_after_checkout_validation', \Aralia\Security\Turnstile::class, 'on_classic_checkout' ),
 			'alertas: entrega'       => array( 'aralia_deliver_alert', \Aralia\Security\Alerts::class, 'on_deliver_action' ),
 			'auditoría: login'       => array( 'wp_login', \Aralia\Security\AuditLog::class, 'on_login' ),

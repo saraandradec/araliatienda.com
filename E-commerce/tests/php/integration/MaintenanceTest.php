@@ -101,7 +101,7 @@ final class MaintenanceTest extends SecurityTestCase {
 		$base  = array( 'product_id' => 1, 'variation_id' => 0, 'channel' => 'email', 'contact_enc' => 'x', 'consent_id' => 1, 'created_at' => '2026-01-01 00:00:00' );
 		$wpdb->insert( $stock, array_merge( $base, array( 'subject_hash' => str_repeat( 'a', 64 ), 'notified_at' => gmdate( 'Y-m-d H:i:s', time() - 100 * DAY_IN_SECONDS ) ) ) ); // phpcs:ignore WordPress.DB
 		$wpdb->insert( $stock, array_merge( $base, array( 'subject_hash' => str_repeat( 'b', 64 ), 'notified_at' => gmdate( 'Y-m-d H:i:s', time() - 10 * DAY_IN_SECONDS ) ) ) ); // phpcs:ignore WordPress.DB
-		$wpdb->insert( $stock, array_merge( $base, array( 'subject_hash' => str_repeat( 'c', 64 ), 'notified_at' => null ) ) ); // phpcs:ignore WordPress.DB
+		$wpdb->insert( $stock, array_merge( $base, array( 'subject_hash' => str_repeat( 'c', 64 ), 'notified_at' => null, 'created_at' => gmdate( 'Y-m-d H:i:s' ) ) ) ); // phpcs:ignore WordPress.DB -- Reciente y sin notificar: se queda (uno sin confirmar de más de 7 días sí se borra: StockAlertsTest).
 
 		$out = ( new Maintenance() )->daily();
 
