@@ -9,11 +9,18 @@ use Aralia\Catalog\Taxonomies;
 use Aralia\Tone\ToneRules;
 
 defined( 'ABSPATH' ) || exit;
+
+$aralia_source     = isset( $aralia_source ) ? (string) $aralia_source : '';
+$aralia_source_id  = isset( $aralia_source_id ) ? (int) $aralia_source_id : 0;
+$aralia_state      = isset( $aralia_state ) ? (string) $aralia_state : '';
+$aralia_fixed      = ! empty( $aralia_fixed );
+$aralia_definition = isset( $aralia_definition ) && is_array( $aralia_definition ) ? $aralia_definition : array();
+$aralia_tones      = isset( $aralia_tones ) && is_array( $aralia_tones ) ? $aralia_tones : array();
 ?>
 		<form data-source="<?php echo esc_attr( $aralia_source ); ?>" data-state="<?php echo esc_attr( $aralia_state ); ?>" data-set-id="<?php echo esc_attr( (string) $aralia_source_id ); ?>" data-cart-url="<?php echo esc_url( rest_url( 'wc/store/v1/cart' ) ); ?>" data-add-url="<?php echo esc_url( rest_url( 'wc/store/v1/cart/extensions' ) ); ?>">
 		<?php if ( $aralia_fixed ) : ?>
 			<ul>
-			<?php foreach ( (array) get_post_meta( (int) $aralia_definition['fixed_product_id'], '_ara_components', true ) as $aralia_piece ) : ?>
+			<?php foreach ( (array) get_post_meta( (int) ( $aralia_definition['fixed_product_id'] ?? 0 ), '_ara_components', true ) as $aralia_piece ) : ?>
 				<?php
 				if ( $aralia_piece && 'publish' === get_post_status( $aralia_piece ) && '' === get_post_field( 'post_password', $aralia_piece ) ) :
 					?>
@@ -37,7 +44,7 @@ defined( 'ABSPATH' ) || exit;
 				</select></label>
 			<?php endforeach; ?>
 			<label data-set-tone hidden>Tu tono <select name="tone"><option value="">Elige tu tono</option>
-			<?php foreach ( is_array( $aralia_tones ) ? $aralia_tones : array() as $aralia_tone ) : ?>
+			<?php foreach ( $aralia_tones as $aralia_tone ) : ?>
 				<option value="<?php echo esc_attr( $aralia_tone->slug ); ?>"><?php echo esc_html( $aralia_tone->name ); ?></option>
 			<?php endforeach; ?>
 			</select></label>

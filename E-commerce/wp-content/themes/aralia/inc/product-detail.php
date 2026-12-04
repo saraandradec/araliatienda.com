@@ -102,7 +102,16 @@ function aralia_theme_product_controls(): string {
 	if ( ! $product ) {
 		return '';
 	}
-	wp_enqueue_script( 'aralia-product-detail', get_theme_file_uri( 'assets/js/product-detail.js' ), array( 'jquery' ), (string) wp_get_theme()->get( 'Version' ), true );
+	wp_enqueue_script(
+		'aralia-product-detail',
+		get_theme_file_uri( 'assets/js/product-detail.js' ),
+		array( 'jquery' ),
+		(string) wp_get_theme()->get( 'Version' ),
+		array(
+			'strategy'  => 'defer',
+			'in_footer' => true,
+		)
+	);
 
 	$brand     = get_the_term_list( $product->get_id(), 'product_brand', '', ', ' );
 	$output    = is_string( $brand ) ? '<p class="ara-product-brand">' . wp_kses_post( $brand ) . '</p>' : '';

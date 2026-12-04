@@ -40,8 +40,20 @@ function aralia_theme_motion_allowed( ?array $context = null ): bool {
  */
 function aralia_theme_enqueue_style(): void {
 	wp_enqueue_style( 'aralia-style', get_stylesheet_uri(), array(), (string) wp_get_theme()->get( 'Version' ) );
+	wp_style_add_data( 'aralia-style', 'path', get_stylesheet_directory() . '/style.css' );
 }
 add_action( 'wp_enqueue_scripts', 'aralia_theme_enqueue_style' );
+
+/**
+ * Amplía el presupuesto de CSS inline de WordPress para eliminar múltiples peticiones bloqueantes pequeñas en móvil.
+ *
+ * @param int $limit Límite actual en bytes.
+ * @return int
+ */
+function aralia_theme_inline_css_limit( int $limit ): int {
+	return is_admin() ? $limit : max( $limit, 50000 );
+}
+add_filter( 'styles_inline_size_limit', 'aralia_theme_inline_css_limit' );
 
 /**
  * Usa el carrito lateral del tema en vez de insertar también el carrito automático de WooCommerce.
@@ -54,16 +66,23 @@ function aralia_theme_cart_hooked_blocks( array $block_types ): array {
 }
 add_filter( 'hooked_block_types', 'aralia_theme_cart_hooked_blocks', 20 );
 
-/** Difiere las dependencias clásicas del catálogo cuando WordPress puede mantener su orden. */
+/** Difiere y mueve al pie las dependencias clásicas del catálogo para evitar bloqueo de renderizado en `<head>`. */
 function aralia_theme_catalog_scripts(): void {
 	if ( ! function_exists( 'is_woocommerce' ) || ( ! is_front_page() && ! is_woocommerce() ) || is_checkout() || is_cart() || is_account_page() ) {
 		return;
 	}
 	foreach ( array( 'jquery', 'jquery-core', 'jquery-migrate' ) as $handle ) {
+		wp_script_add_data( $handle, 'group', 1 );
 		wp_script_add_data( $handle, 'strategy', 'defer' );
 	}
+	if ( ! current_theme_supports( 'wc-product-gallery-lightbox' ) ) {
+		wp_dequeue_style( 'photoswipe' );
+		wp_dequeue_style( 'photoswipe-default-skin' );
+		wp_dequeue_script( 'photoswipe' );
+		wp_dequeue_script( 'photoswipe-ui-default' );
+	}
 }
-add_action( 'wp_enqueue_scripts', 'aralia_theme_catalog_scripts', 20 );
+add_action( 'wp_enqueue_scripts', 'aralia_theme_catalog_scripts', 99 );
 
 /**
  * Añade las sugerencias al buscador de productos del encabezado.

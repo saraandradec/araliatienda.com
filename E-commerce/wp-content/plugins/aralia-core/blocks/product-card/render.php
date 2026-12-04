@@ -72,7 +72,7 @@ if ( $aralia_card_product instanceof WC_Product_Variable && ToneRules::is_tone_d
 $aralia_card_image = wp_kses_post( $aralia_card_product->get_image( 'woocommerce_thumbnail', array( 'alt' => '' ) ) );
 if ( CatalogListing::should_prioritize_image() ) {
 	$aralia_card_image_tag = new WP_HTML_Tag_Processor( $aralia_card_image );
-	if ( $aralia_card_image_tag->next_tag( 'IMG' ) ) {
+	if ( $aralia_card_image_tag->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
 		$aralia_card_image_tag->set_attribute( 'fetchpriority', 'high' );
 		$aralia_card_image_tag->set_attribute( 'loading', 'eager' );
 		$aralia_card_image = $aralia_card_image_tag->get_updated_html();

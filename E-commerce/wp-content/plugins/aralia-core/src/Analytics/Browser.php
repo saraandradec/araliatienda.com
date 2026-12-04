@@ -31,8 +31,18 @@ final class Browser {
 		if ( ! self::eligible() ) {
 			return;
 		}
-		wp_enqueue_script( 'aralia-browser-analytics', plugins_url( 'assets/browser-analytics.js', ARALIA_CORE_FILE ), array(), ARALIA_CORE_VERSION, true );
+		wp_enqueue_script(
+			'aralia-browser-analytics',
+			plugins_url( 'assets/browser-analytics.js', ARALIA_CORE_FILE ),
+			array(),
+			ARALIA_CORE_VERSION,
+			array(
+				'strategy'  => 'defer',
+				'in_footer' => true,
+			)
+		);
 		wp_enqueue_style( 'aralia-browser-analytics', plugins_url( 'assets/browser-analytics.css', ARALIA_CORE_FILE ), array(), ARALIA_CORE_VERSION );
+		wp_style_add_data( 'aralia-browser-analytics', 'path', plugin_dir_path( ARALIA_CORE_FILE ) . 'assets/browser-analytics.css' );
 	}
 
 	/** Imprime el control de privacidad y configuración pública sin datos de sesión. */
