@@ -23,6 +23,11 @@ coverage/
 .wp-env.override.json
 .env
 .env.*
+*.env
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/tienda/
 .phpunit.cache/
 /test-results/
 /playwright-report/
