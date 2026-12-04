@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 export function sandboxCheckout(order, subtotal, shipping, config = process.env, now = Date.now()) {
   const key = config.WOMPI_PUBLIC_KEY;
   const secret = config.WOMPI_INTEGRITY_SECRET;
-  if (!key?.startsWith('pub_test_') || !secret?.startsWith('test_integrity_')) return null;
+  const isTest = key?.startsWith('pub_test_') && secret?.startsWith('test_integrity_');
+  const isProd = key?.startsWith('pub_prod_') && secret?.startsWith('prod_integrity_');
+  if (!isTest && !isProd) return null;
   if (order.status !== 'Reservado' || order.expires <= now || shipping == null) return null;
 
   const cents = (subtotal + shipping) * 100;

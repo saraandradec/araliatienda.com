@@ -15,3 +15,12 @@ test('checkout de prueba firma el total y el vencimiento de la reserva', () => {
   assert.equal(sandboxCheckout(order,10000,0,config,order.expires),null);
   assert.equal(sandboxCheckout(order,10000,0,{},0),null);
 });
+
+test('checkout de producción firma con llaves prod_ y rechaza llaves mezcladas', () => {
+  const order = {id:2, checkout_key:'abc', expires:1800000, status:'Reservado'};
+  const prod = {WOMPI_PUBLIC_KEY:'pub_prod_live', WOMPI_INTEGRITY_SECRET:'prod_integrity_live'};
+  const url = new URL(sandboxCheckout(order, 50000, 10000, prod, 0));
+  assert.equal(url.searchParams.get('public-key'), 'pub_prod_live');
+  assert.equal(url.searchParams.get('amount-in-cents'), '6000000');
+  assert.equal(sandboxCheckout(order, 50000, 10000, {WOMPI_PUBLIC_KEY:'pub_prod_live', WOMPI_INTEGRITY_SECRET:'test_integrity_demo'}, 0), null);
+});

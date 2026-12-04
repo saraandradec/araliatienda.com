@@ -5,10 +5,13 @@ function reject(status, message) {
 }
 
 export async function paymentEvent(db, event, secret, lookup = fetch) {
-  if (!secret?.startsWith('test_events_')) reject(503,'Falta configurar el secreto de eventos.');
+  const isProd = secret?.startsWith('prod_events_');
+  const isTest = secret?.startsWith('test_events_');
+  if (!isProd && !isTest) reject(503,'Falta configurar el secreto de eventos.');
+  const expectedEnv = isProd ? 'prod' : 'test';
   const signature = event?.signature;
   const props = signature?.properties;
-  if (event.environment !== 'test' || !Array.isArray(props) ||
+  if (event.environment !== expectedEnv || !Array.isArray(props) ||
       !Number.isSafeInteger(event.timestamp) || !/^[a-f0-9]{64}$/i.test(signature?.checksum || ''))
     reject(403,'Evento inválido.');
   const values = props.map(path => {
@@ -23,12 +26,13 @@ export async function paymentEvent(db, event, secret, lookup = fetch) {
   const id = event.data?.transaction?.id;
   if (!props.includes('transaction.id') || typeof id !== 'string' || !/^[\w-]{1,120}$/.test(id)) reject(403,'Transacción inválida.');
   // La referencia y moneda pueden quedar fuera de la firma del evento.
-  return reconcileSandboxTransaction(db,id,lookup);
+  return reconcileSandboxTransaction(db,id,lookup,isProd);
 }
 
-export async function reconcileSandboxTransaction(db,id,lookup=fetch) {
+export async function reconcileSandboxTransaction(db,id,lookup=fetch,isProd=false) {
   if (typeof id !== 'string' || !/^[\w-]{1,120}$/.test(id)) reject(400,'ID de transacción inválido.');
-  const response = await lookup('https://sandbox.wompi.co/v1/transactions/'+id,{signal:AbortSignal.timeout(8000)});
+  const apiBase = isProd ? 'https://production.wompi.co/v1/transactions/' : 'https://sandbox.wompi.co/v1/transactions/';
+  const response = await lookup(apiBase+id,{signal:AbortSignal.timeout(8000)});
   if (!response.ok) reject(503,'Consulta de Wompi pendiente.');
   const tx = (await response.json()).data;
   if (tx?.id !== id) reject(409,'Transacción inconsistente.');
