@@ -1,0 +1,14 @@
+services:
+  tienda:
+    build: .
+    container_name: aralia-tienda
+    restart: unless-stopped
+    ports:
+      - "${PORT:-4177}:4177"
+    environment:
+      PORT: "4177"
+      HOST: "0.0.0.0"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-http://localhost:4177}"
+      ARALIA_DATA_DIR: "/data"
+    volumes:
+      - ./datos:/data
