@@ -45,15 +45,56 @@ function aralia_theme_enqueue_style(): void {
 add_action( 'wp_enqueue_scripts', 'aralia_theme_enqueue_style' );
 
 /**
- * Amplía el presupuesto de CSS inline de WordPress para eliminar múltiples peticiones bloqueantes pequeñas en móvil.
+ * Amplía el presupuesto de CSS inline de WordPress y marca hojas locales sin `url()` para inyectarlas inline en móvil.
  *
  * @param int $limit Límite actual en bytes.
  * @return int
  */
 function aralia_theme_inline_css_limit( int $limit ): int {
-	return is_admin() ? $limit : max( $limit, 50000 );
+	return is_admin() ? $limit : max( $limit, 120000 );
 }
 add_filter( 'styles_inline_size_limit', 'aralia_theme_inline_css_limit' );
+
+/**
+ * Desencola PhotoSwipe si el tema no activa lightbox y permite a WordPress inyectar inline hojas pequeñas sin `url()`.
+ *
+ * @return void
+ */
+function aralia_theme_optimize_styles(): void {
+	if ( is_admin() || ( function_exists( 'is_checkout' ) && is_checkout() ) || ( function_exists( 'is_cart' ) && is_cart() ) ) {
+		return;
+	}
+	if ( ! current_theme_supports( 'wc-product-gallery-lightbox' ) ) {
+		wp_dequeue_style( 'photoswipe' );
+		wp_dequeue_style( 'photoswipe-default-skin' );
+		wp_dequeue_script( 'photoswipe' );
+		wp_dequeue_script( 'photoswipe-ui-default' );
+	}
+	$styles = wp_styles();
+	$base   = wp_parse_url( site_url( '/' ), PHP_URL_HOST );
+	foreach ( $styles->queue as $handle ) {
+		$obj = $styles->registered[ $handle ] ?? null;
+		if ( ! $obj || ! empty( $obj->extra['path'] ) || ! is_string( $obj->src ) || '' === $obj->src ) {
+			continue;
+		}
+		$host = wp_parse_url( $obj->src, PHP_URL_HOST );
+		if ( $host && $base && 0 !== strcasecmp( (string) $host, (string) $base ) ) {
+			continue;
+		}
+		$rel  = (string) wp_parse_url( $obj->src, PHP_URL_PATH );
+		$file = '' !== $rel ? ABSPATH . ltrim( $rel, '/' ) : '';
+		if ( '' === $file || ! is_file( $file ) || filesize( $file ) > 15000 ) {
+			continue;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Lectura local para decidir si puede ir inline sin romper rutas relativas.
+		$css = (string) file_get_contents( $file );
+		if ( false === strpos( $css, 'url(' ) ) {
+			wp_style_add_data( $handle, 'path', $file );
+		}
+	}
+}
+add_action( 'wp_enqueue_scripts', 'aralia_theme_optimize_styles', 999 );
+add_action( 'wp_head', 'aralia_theme_optimize_styles', 0 );
 
 /**
  * Usa el carrito lateral del tema en vez de insertar también el carrito automático de WooCommerce.

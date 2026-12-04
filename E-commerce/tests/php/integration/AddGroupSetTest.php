@@ -12,6 +12,26 @@ use Aralia\Tests\Support\IsolatedTestCase;
 
 final class AddGroupSetTest extends IsolatedTestCase {
 
+	/** @var int[] */
+	private array $posts = array();
+
+	/** @var \WC_Order[] */
+	private array $orders = array();
+
+	protected function tear_down() {
+		foreach ( $this->orders as $order ) {
+			$order->remove_order_items();
+			$order->save();
+			$order->delete( true );
+		}
+		$this->orders = array();
+		foreach ( $this->posts as $id ) {
+			wp_delete_post( $id, true );
+		}
+		$this->posts = array();
+		parent::tear_down();
+	}
+
 	private function request( array $data ): \WP_REST_Response {
 		$request = new \WP_REST_Request( 'POST', '/wc/store/v1/cart/extensions' );
 		$request->set_header( 'Nonce', wp_create_nonce( 'wc_store_api' ) );
@@ -30,17 +50,19 @@ final class AddGroupSetTest extends IsolatedTestCase {
 		$product = new \WC_Product_Simple();
 		$product->set_name( 'Set armado' );
 		$product->set_regular_price( '15000' );
-		$id = $product->save();
+		$id            = $product->save();
+		$this->posts[] = $id;
 		$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $id ) );
 		clean_post_cache( $id );
 		wc_delete_product_transients( $id );
-		$set = wp_insert_post(
+		$set           = wp_insert_post(
 			array(
 				'post_type'   => SetPostType::TYPE,
 				'post_title'  => 'Cejas',
 				'post_status' => 'publish',
 			)
 		);
+		$this->posts[] = (int) $set;
 		update_post_meta( $set, SetPostType::META, array( 'kind' => 'fixed', 'fixed_product_id' => $id ) );
 		$data     = array( 'source' => 'set', 'source_id' => $set, 'price' => 1 );
 		$response = $this->request( $data );
@@ -52,7 +74,8 @@ final class AddGroupSetTest extends IsolatedTestCase {
 		$item_data = json_decode( wp_json_encode( $response->get_data()['items'][0]['extensions'] ), true );
 		$this->assertSame( $result['group_id'], $item_data['aralia_side_cart']['group_id'] );
 		$this->assertSame( 'Cejas', $item_data['aralia_side_cart']['set_title'] );
-		$order = wc_create_order();
+		$order          = wc_create_order();
+		$this->orders[] = $order;
 		$item_id = $order->add_product( $product );
 		$item = $order->get_item( $item_id );
 		$lines = WC()->cart->get_cart();
@@ -79,13 +102,15 @@ final class AddGroupSetTest extends IsolatedTestCase {
 			$product = new \WC_Product_Simple();
 			$product->set_name( $step );
 			$product->set_regular_price( '10000' );
-			$id = $product->save();
+			$id            = $product->save();
+			$this->posts[] = $id;
 			$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $id ) );
 			clean_post_cache( $id );
 			wc_delete_product_transients( $id );
 			$steps[] = array( 'step_key' => $step, 'default_product_id' => $id, 'alternatives' => array() );
 		}
-		$set = wp_insert_post( array( 'post_type' => SetPostType::TYPE, 'post_title' => 'Set suelto', 'post_status' => 'publish' ) );
+		$set           = wp_insert_post( array( 'post_type' => SetPostType::TYPE, 'post_title' => 'Set suelto', 'post_status' => 'publish' ) );
+		$this->posts[] = (int) $set;
 		update_post_meta( $set, SetPostType::META, array( 'kind' => 'loose', 'steps' => $steps, 'price_adjustment' => -2000 ) );
 		$data = array( 'source' => 'set', 'source_id' => $set );
 		update_post_meta( $id, '_ara_tone_dependent', true );

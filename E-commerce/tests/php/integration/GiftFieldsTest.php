@@ -15,10 +15,33 @@ use Aralia\Tests\Support\IsolatedTestCase;
 
 final class GiftFieldsTest extends IsolatedTestCase {
 
+	/** @var \WC_Order[] */
+	private array $orders = array();
+
+	protected function tear_down() {
+		foreach ( $this->orders as $order ) {
+			if ( function_exists( 'as_unschedule_all_actions' ) ) {
+				as_unschedule_all_actions( \Aralia\Analytics\OrderEvents::HOOK, array( $order->get_id(), 'gift_mode_on' ), 'aralia' );
+			}
+			$order->remove_order_items();
+			$order->save();
+			$order->delete( true );
+		}
+		$this->orders = array();
+		parent::tear_down();
+	}
+
+	private function new_order(): \WC_Order {
+		$order          = wc_create_order();
+		$this->orders[] = $order;
+		return $order;
+	}
+
 	public function test_gift_event_requires_both_authorization_and_analytics_attribution(): void {
-		$order = wc_create_order();
+		$order = $this->new_order();
 		$args  = array( $order->get_id(), 'gift_mode_on' );
 		$hook  = \Aralia\Analytics\OrderEvents::HOOK;
+		as_unschedule_all_actions( $hook, $args, 'aralia' );
 		$order->update_meta_data( '_wc_other/aralia/is-gift', '1' );
 		$order->update_meta_data( '_wc_other/aralia/gift-auth', '1' );
 		\Aralia\Analytics\OrderEvents::checkout( $order );
@@ -43,7 +66,7 @@ final class GiftFieldsTest extends IsolatedTestCase {
 		$this->assertContains( 'gift_authorization', $checkout->validate_fields_for_location( $values, 'order' )->get_error_codes() );
 		$values['aralia/gift-auth'] = true;
 		$this->assertFalse( $checkout->validate_fields_for_location( $values, 'order' )->has_errors() );
-		$order = wc_create_order();
+		$order = $this->new_order();
 		foreach ( $values as $key => $value ) {
 			$checkout->persist_field_for_order( $key, $value, $order, 'other', false );
 		}
@@ -54,7 +77,7 @@ final class GiftFieldsTest extends IsolatedTestCase {
 	}
 
 	public function test_packing_slip_preserves_literal_message_only_for_authorized_gifts(): void {
-		$order = wc_create_order();
+		$order = $this->new_order();
 		$message = 'Con cariño <b>Ana</b> & Luis';
 		foreach ( array( 'is-gift' => '1', 'gift-recipient' => 'Ana', 'gift-phone' => '3000000000', 'gift-message' => $message, 'gift-date' => '2026-12-20' ) as $key => $value ) {
 			$checkout = wc_get_container()->get( CheckoutFields::class );

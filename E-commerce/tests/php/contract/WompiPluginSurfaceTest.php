@@ -65,6 +65,7 @@ final class WompiPluginSurfaceTest extends TestCase {
 	private const PRODUCT_STATUS_WRITERS = array(
 		'wp-content/plugins/aralia-core/src/Catalog/Importer.php',
 		'wp-content/plugins/aralia-core/src/Catalog/PublishRule.php',
+		'wp-content/plugins/aralia-core/src/Neceser/Product.php',
 		'wp-content/plugins/aralia-core/src/Setup/SampleCatalog.php',
 	);
 

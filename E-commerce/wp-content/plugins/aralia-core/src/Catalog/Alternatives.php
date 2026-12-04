@@ -179,7 +179,13 @@ final class Alternatives {
 	 * @return int[]
 	 */
 	private static function leaf_categories( \WC_Product $product ): array {
-		$assigned  = array_map( 'intval', $product->get_category_ids() );
+		$default   = (int) get_option( 'default_product_cat', 0 );
+		$assigned  = array_values(
+			array_filter(
+				array_map( 'intval', $product->get_category_ids() ),
+				static fn( int $id ): bool => $id > 0 && $id !== $default
+			)
+		);
 		$ancestors = array();
 		foreach ( $assigned as $id ) {
 			$ancestors = array_merge( $ancestors, array_map( 'intval', get_ancestors( $id, 'product_cat', 'taxonomy' ) ) );
