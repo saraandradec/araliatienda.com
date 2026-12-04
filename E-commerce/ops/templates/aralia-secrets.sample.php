@@ -29,6 +29,7 @@ define( 'ARALIA_WOMPI_INTEGRITY_PROD', '' ); // R
 
 // Brevo (correo transaccional, SMS, lista).
 define( 'ARALIA_BREVO_API_KEY', '' ); // R
+define( 'ARALIA_BREVO_EARLY_ACCESS_LIST_ID', 0 ); // ID de la lista de acceso anticipado.
 
 // Cloudflare Turnstile.
 define( 'ARALIA_TURNSTILE_SITE_KEY', '' );   // P

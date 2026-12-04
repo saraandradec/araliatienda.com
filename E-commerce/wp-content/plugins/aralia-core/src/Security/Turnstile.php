@@ -64,9 +64,10 @@ class Turnstile {
 	 * @param string $token Token del cliente.
 	 * @param string $ip    IP de quien compra (opcional).
 	 * @param string|null $env Entorno (por defecto, ARALIA_ENV; el parámetro existe para probar las ramas estrictas).
+	 * @param string $action Acción del widget que emitió el token (por defecto `checkout`; cada formulario usa la suya).
 	 * @return array{success:bool,codes:string[]}
 	 */
-	public function verify( string $token, string $ip = '', ?string $env = null ): array {
+	public function verify( string $token, string $ip = '', ?string $env = null, string $action = self::ACTION ): array {
 		$relaxed = Environment::allows_test_tools( $env );
 		if ( in_array( $this->secret, self::DUMMY_SECRETS, true ) && ! $relaxed ) {
 			// La llave de prueba de Cloudflare no verifica nada: fuera de local/test se trata como un fallo.
@@ -132,7 +133,7 @@ class Turnstile {
 		if ( $success && ! $relaxed ) {
 			$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
 			// Cloudflare devuelve action y hostname en un éxito real: si faltan, no se da por bueno.
-			if ( ! isset( $data['action'] ) || self::ACTION !== $data['action'] ) {
+			if ( ! isset( $data['action'] ) || $action !== $data['action'] ) {
 				$success = false;
 				$codes[] = isset( $data['action'] ) ? 'action-mismatch' : 'action-missing';
 			}
@@ -159,7 +160,8 @@ class Turnstile {
 		} else {
 			add_action( 'woocommerce_blocks_loaded', array( $this, 'register_extension' ) );
 		}
-		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( $this, 'on_checkout' ), 10, 2 );
+		add_action( 'woocommerce_store_api_checkout_update_customer_from_request', array( $this, 'on_checkout' ), 10, 2 );
+		add_action( 'woocommerce_store_api_checkout_update_order_from_request', array( $this, 'on_existing_checkout_order' ), 10, 2 );
 		// Checkout clásico (?wc-ajax=checkout): sigue disponible aunque la página use bloques, así que también se valida.
 		add_action( 'woocommerce_after_checkout_validation', array( $this, 'on_classic_checkout' ), 10, 2 );
 	}
@@ -207,18 +209,28 @@ class Turnstile {
 	}
 
 	/**
-	 * Valida el token al crear el pedido.
+	 * Conserva la verificación en rutas que procesan un pedido existente.
 	 *
-	 * @param \WC_Order        $order   Pedido.
+	 * @param \WC_Order        $order Pedido.
+	 * @param \WP_REST_Request $request Petición.
+	 */
+	public function on_existing_checkout_order( \WC_Order $order, \WP_REST_Request $request ): void {
+		if ( ! preg_match( '#^/wc/store(?:/v[0-9]+)?/checkout/?$#', $request->get_route() ) ) {
+			$this->on_checkout( $order, $request );
+		}
+	}
+
+	/**
+	 * Valida el token antes de guardar el pedido del checkout.
+	 *
+	 * @param \WC_Order|\WC_Customer $context Pedido existente o cliente de la sesión.
 	 * @param \WP_REST_Request $request Petición.
 	 * @return void
 	 * @throws \Automattic\WooCommerce\StoreApi\Exceptions\RouteException Si el token no es válido.
 	 */
-	public function on_checkout( $order, $request ): void {
-		unset( $order );
-		// WooCommerce dispara esta acción también en PUT/PATCH (actualización del borrador): el token es de un solo uso y se consume en la
-		// creación del pedido (POST). Exigirlo en cada PATCH daría 403 o lo gastaría antes del POST final. OJO: el reintento tras un POST
-		// fallido es OTRO POST con el token ya gastado: el widget debe renovarse tras cada respuesta de error (criterio de T089).
+	public function on_checkout( $context, $request ): void {
+		unset( $context );
+		// El token es de un solo uso y se consume en el POST final, nunca en una actualización del borrador.
 		if ( 'POST' !== strtoupper( (string) $request->get_method() ) ) {
 			return;
 		}

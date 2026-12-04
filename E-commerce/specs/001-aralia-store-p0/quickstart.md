@@ -39,6 +39,22 @@ npx playwright test       # E2E 360 px contra el wp-env de pruebas (8889); los e
 npx lhci autorun          # Lighthouse
 ```
 
+Si `wp aralia setup` en pruebas falla al activar HPOS porque hay pedidos pendientes de sincronizar, sincroniza los pedidos antes de repetir la preparación del catálogo:
+
+```bash
+npx wp-env run tests-cli wp wc hpos sync
+npx wp-env run tests-cli wp aralia setup --sample-catalog
+```
+
+Si restauraste una base de pruebas sin las páginas de WooCommerce, créalas antes de correr Playwright. La suite usa `/shop/` con el título «Tienda», enlaces permanentes por nombre y la tienda visible para visitantes:
+
+```bash
+npx wp-env run tests-cli wp eval 'WC_Install::create_pages();'
+npx wp-env run tests-cli wp rewrite structure '/%postname%/' --hard
+npx wp-env run tests-cli wp eval '$shop = wc_get_page_id("shop"); if ($shop > 0) { wp_update_post(["ID" => $shop, "post_title" => "Tienda"]); }'
+npx wp-env run tests-cli wp option update woocommerce_coming_soon no
+```
+
 **Recorridos de validación manual (fase 2–3)**
 1. Labios → "Agregar" → carrito lateral con Complétala → Pagar → widget Sandbox → aprobado → "Gracias" + correo.
 2. Para principiantes → "Agregar todo" → pide tono una vez → quitar una pieza → pagar.

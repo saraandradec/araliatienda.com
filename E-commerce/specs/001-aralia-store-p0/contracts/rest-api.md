@@ -50,13 +50,13 @@ Set con piezas, alternativas por paso, `price_total`, `price_separate`, `show_va
 ## 6. `POST /aralia/v1/stock-alert` — "Avísame cuando vuelva"
 **Request**: `{ "product_id", "variation_id"?, "channel": "email"|"sms", "contact", "consent": true, "turnstile_token" }`.
 **Validaciones**: Turnstile válido; `consent` true; correo RFC / celular colombiano `^3\d{9}$`; producto agotado; deduplicación por (producto, variación, contacto).
-**Response**: `202 { "status": "ok" }` (misma respuesta si ya existía, para no filtrar existencia). Correo: doble confirmación.
+**Response**: `202 { "status": "ok" }` (misma respuesta si ya existía, para no filtrar existencia). Correo: el enlace `GET /stock-alert/confirm?t=…` muestra el formulario. El `POST /stock-alert/confirm` con el campo de formulario `t` consume la credencial. SMS: el mismo POST recibe JSON con `product_id`, `variation_id` opcional, `contact` y `code`. El SMS incluye un enlace firmado con `u` que abre un formulario de baja. El POST de ese formulario revoca el consentimiento y elimina únicamente el aviso vinculado.
 
 ## 7. `POST /aralia/v1/early-access`
-**Request**: `{ "email"?, "phone"?, "consent_marketing": true, "consent_sms"?: bool, "turnstile_token" }` (al menos uno de correo o celular). **Response** `202`. Doble confirmación por correo.
+**Request**: `{ "email"?, "phone"?, "consent_marketing": true, "consent_sms"?: bool, "turnstile_token" }` (al menos uno de correo o celular). **Response** `202`. `GET /early-access/confirm?t=` abre un formulario y `POST /early-access/confirm` con el campo `t` confirma el correo. El enlace firmado caduca en 24 h. Las solicitudes solo por celular permanecen pendientes y se purgan después de siete días. La sincronización usa `ARALIA_BREVO_EARLY_ACCESS_LIST_ID` y envía únicamente el correo confirmado.
 
 ## 7b. `GET /aralia/v1/availability?ids=1,2,3`
-Disponibilidad pública para páginas cacheadas: `{ "<id>": { "in_stock": true, "low": false } }` (`low` = stock ≤ umbral, FR-071). Máx. 48 ids. Cacheable 60 s; purgado por `CacheInvalidator`. No expone cantidades exactas.
+Disponibilidad pública para páginas cacheadas: `{ "<id>": { "in_stock": true, "low": false } }` (`low` = stock ≤ umbral, FR-071). Acepta hasta 48 IDs en la URL y devuelve únicamente productos y variaciones públicos. Si la respuesta incluye todos los IDs solicitados, la caché compartida conserva el resultado 60 s y el navegador lo revalida. `CacheInvalidator` purga por etiqueta del producto. Las respuestas parciales y las limitadas por IP (120 peticiones por minuto al origen, `429` con `Retry-After`) se envían con `no-store`. La respuesta contiene solo dos indicadores booleanos por ID.
 
 ## 8. `POST /aralia/v1/order-status`
 Cuerpo `{ "order", "key" }`. Para la página "Gracias" mientras se espera la confirmación del evento. Requiere `order_key` (no adivinable) **y** la cookie de sesión de WooCommerce con la que se creó el pedido; sin datos personales en la URL; **nunca** cambia el estado. **Response**: `{ "status": "pending"|"paid"|"declined_retry"|"expired"|"nostock"|"payment_review" }` (`declined_retry` = último intento rechazado, pedido aún `pending`; `payment_review` = pedido cancelado con un pago tardío retenido que Sara está revisando). Rate limit 20/min.

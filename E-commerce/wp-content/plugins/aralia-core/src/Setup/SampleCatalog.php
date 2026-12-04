@@ -59,6 +59,7 @@ class SampleCatalog {
 		$attributes = array(
 			'tono'  => 'Tono',
 			'color' => 'Color',
+			'look'  => 'Look',
 		);
 		foreach ( $attributes as $slug => $label ) {
 			if ( ! wc_attribute_taxonomy_id_by_name( $slug ) ) {
@@ -75,7 +76,7 @@ class SampleCatalog {
 		}
 		// Las taxonomías de atributos se registran en el siguiente arranque; para crear términos hay que registrarlas ya.
 		delete_transient( 'wc_attribute_taxonomies' );
-		foreach ( array( 'pa_tono', 'pa_color' ) as $taxonomy ) {
+		foreach ( array( 'pa_tono', 'pa_color', 'pa_look' ) as $taxonomy ) {
 			if ( ! taxonomy_exists( $taxonomy ) ) {
 				register_taxonomy(
 					$taxonomy,
@@ -95,7 +96,33 @@ class SampleCatalog {
 		$out['products'] += $this->simple( 'Gel de cejas de ejemplo', 'SAMPLE-CEJ-1', 28000, $cat_ids['Cejas'] ?? 0 );
 		$out['products'] += $this->simple( 'Pestañina de ejemplo', 'SAMPLE-PES-1', 42000, $cat_ids['Pestañas'] ?? 0 );
 		$out['products'] += $this->variable_by_tone( 'Base de ejemplo', 'SAMPLE-PIE-1', 55000, $cat_ids['Piel'] ?? 0, array( 'Claro', 'Medio', 'Oscuro' ) );
+		$this->catalog_filters();
 		return $out;
+	}
+
+	/** Completa los atributos de navegación de las piezas de ejemplo, incluidas instalaciones existentes. */
+	private function catalog_filters(): void {
+		$products = array(
+			'SAMPLE-LAB-1' => array( 'Rosas', 'Diario' ),
+			'SAMPLE-CEJ-1' => array( '', 'Diario' ),
+			'SAMPLE-PES-1' => array( '', 'Noche' ),
+			'SAMPLE-PIE-1' => array( '', 'Diario' ),
+		);
+		foreach ( $products as $sku => $terms ) {
+			$id = wc_get_product_id_by_sku( $sku );
+			if ( ! $id || ! get_post_meta( $id, self::MARKER, true ) ) {
+				continue;
+			}
+			foreach ( array(
+				'product_brand' => 'Aralía Demo',
+				'pa_color'      => $terms[0],
+				'pa_look'       => $terms[1],
+			) as $taxonomy => $name ) {
+				if ( '' !== $name && taxonomy_exists( $taxonomy ) && ! wp_get_object_terms( $id, $taxonomy, array( 'fields' => 'ids' ) ) ) {
+					wp_set_object_terms( $id, $name, $taxonomy );
+				}
+			}
+		}
 	}
 
 	/**

@@ -30,6 +30,7 @@ final class CartRules {
 	public const SESSION_DAYS      = 30;
 	public const MESSAGE_MAX_UNITS = 'Puedes llevar hasta %d unidades iguales por pedido.';
 	public const MESSAGE_COUPONS   = 'Demasiados intentos con códigos de descuento. Inténtalo de nuevo en un rato.';
+	public const COUPON_ACTION     = 'cart-coupon';
 	public const COUPON_ROUTES     = '#^/wc/store(?:/v\d+)?/cart/(?:apply-coupon|coupons)/?$#';
 
 	/**
@@ -135,7 +136,8 @@ final class CartRules {
 		if ( ! $cart instanceof \WC_Cart ) {
 			return;
 		}
-		foreach ( $cart->get_cart() as $item ) {
+		$groups = array();
+		foreach ( $cart->get_cart() as $key => $item ) {
 			if ( ! isset( $item['data'] ) || ! $item['data'] instanceof \WC_Product ) {
 				continue;
 			}
@@ -144,6 +146,45 @@ final class CartRules {
 			if ( $catalog instanceof \WC_Product ) {
 				$item['data']->set_price( $catalog->get_price( 'edit' ) ); // '' si no tiene precio: la línea deja de ser comprable en vez de conservar uno ajeno.
 			}
+			if ( ! empty( $item['_ara_group_id'] ) && ! empty( $item['_ara_group_adjustment'] ) && ! empty( $item['_ara_group_pieces'] ) ) {
+				$groups[ $item['_ara_group_id'] ][ $key ] = $item;
+			}
+		}
+		foreach ( $groups as $items ) {
+			self::price_group( $items );
+		}
+	}
+
+	/**
+	 * Reparte el ajuste guardado al agregar, según la composición que aún queda.
+	 *
+	 * @param array<string,array<string,mixed>> $items Líneas pertenecientes al grupo.
+	 */
+	private static function price_group( array $items ): void {
+		$first    = reset( $items );
+		$original = 0;
+		foreach ( $first['_ara_group_pieces'] as $id ) {
+			$product = wc_get_product( $id );
+			if ( ! $product || '' === $product->get_price() ) {
+				return;
+			}
+			$original += (int) round( (float) $product->get_price() );
+		}
+		$prices        = array();
+		$remaining_set = 0;
+		foreach ( $items as $key => $line ) {
+			$unit           = (int) round( (float) $line['data']->get_price() );
+			$remaining_set += $unit;
+			$prices[ $key ] = $unit * (int) $line['quantity'];
+		}
+		$remaining  = array_sum( $prices );
+		$adjustment = (int) $first['_ara_group_adjustment'];
+		if ( $original > 0 && $remaining_set < $original ) {
+			$adjustment = (int) ( $adjustment * $remaining_set / $original );
+		}
+		$quote = \Aralia\Sets\Pricing::quote( $prices, max( -$remaining, $adjustment ) );
+		foreach ( $items as $key => $line ) {
+			$line['data']->set_price( $quote['lines'][ $key ] / max( 1, (int) $line['quantity'] ) );
 		}
 	}
 
@@ -311,7 +352,32 @@ final class CartRules {
 		if ( ! $request instanceof \WP_REST_Request || 'POST' !== $request->get_method() || 1 !== preg_match( self::COUPON_ROUTES, strtolower( $request->get_route() ) ) ) {
 			return $response;
 		}
-		return self::coupon_allowed() ? $response : new \WP_Error( 'aralia_coupon_rate_limited', self::MESSAGE_COUPONS, array( 'status' => 429 ) );
+		$abuse   = self::$abuse_factory ? ( self::$abuse_factory )() : null;
+		$session = self::valid_session_id();
+		$key     = self::coupon_site_key();
+		$ip      = ClientIp::get();
+		$token   = $request->get_header( 'X-Aralia-Coupon-Challenge' ) ?? '';
+		$result  = $abuse instanceof AbuseLimits ? $abuse->coupon_attempt(
+			$session,
+			$ip,
+			static fn(): bool => '' !== $key && '' !== $token && strlen( $token ) <= 2048
+				&& false !== wp_verify_nonce( (string) $request->get_header( 'Nonce' ), 'wc_store_api' )
+				&& ! empty( ( new \Aralia\Security\Turnstile() )->verify( $token, $ip, null, self::COUPON_ACTION )['success'] )
+		) : array();
+		if ( ! empty( $result['allowed'] ) ) {
+			return $response;
+		}
+		if ( '' !== $key && '' !== $session && ! empty( $result['ip_limited'] ) ) {
+			return new \WP_Error( 'aralia_coupon_challenge', 'Completa la verificación para volver a intentar el código.', array( 'status' => 403 ) );
+		}
+		return new \WP_Error( 'aralia_coupon_rate_limited', self::MESSAGE_COUPONS, array( 'status' => 429 ) );
+	}
+
+	/** Clave pública si Turnstile está configurado en el servidor. */
+	public static function coupon_site_key(): string {
+		$site   = defined( 'ARALIA_TURNSTILE_SITE_KEY' ) ? (string) constant( 'ARALIA_TURNSTILE_SITE_KEY' ) : '';
+		$secret = defined( 'ARALIA_TURNSTILE_SECRET_KEY' ) ? (string) constant( 'ARALIA_TURNSTILE_SECRET_KEY' ) : '';
+		return '' !== $secret ? $site : '';
 	}
 
 	/**
@@ -321,8 +387,14 @@ final class CartRules {
 	 * @return mixed
 	 */
 	public static function add_retry_after( $result ) {
-		if ( $result instanceof \WP_REST_Response && 429 === $result->get_status() && is_array( $result->get_data() ) && 'aralia_coupon_rate_limited' === ( $result->get_data()['code'] ?? '' ) ) {
-			$result->header( 'Retry-After', (string) AbuseLimits::WINDOW );
+		if ( $result instanceof \WP_REST_Response && is_array( $result->get_data() ) ) {
+			$code = $result->get_data()['code'] ?? '';
+			if ( 'aralia_coupon_rate_limited' === $code || 'aralia_coupon_challenge' === $code ) {
+				$result->header( 'Cache-Control', 'no-store' );
+			}
+			if ( 429 === $result->get_status() && 'aralia_coupon_rate_limited' === $code ) {
+				$result->header( 'Retry-After', (string) AbuseLimits::WINDOW );
+			}
 		}
 		return $result;
 	}

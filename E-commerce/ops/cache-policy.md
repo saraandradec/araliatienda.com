@@ -6,10 +6,13 @@ Checkout, order-pay, Gracias, carrito, mi cuenta, `/wp-json/aralia/v1/*` de sesi
 ## En caché (LiteSpeed + CDN)
 Home, listados, fichas y secciones, con TTL de 10 minutos. La disponibilidad (`GET /aralia/v1/availability?ids=`) es pública, cacheable 60 s y se purga por etiqueta. La Store API siempre vuelve a validar stock y precio al agregar.
 
+Para tienda y categorías, se cachea la URL sin parámetros y se permite `tono` como único parámetro para las primeras seis familias por ID de término (R-08). LiteSpeed y la CDN deben conservar `tono` en la clave de caché. Las demás URLs de listado, incluidas `aralia_look`, `orderby`, filtros y paginación en el query string, se sirven sin caché compartida. La CDN debe respetar `Cache-Control: no-store`. Verificar en staging que dos tonos devuelvan listados independientes y que los filtros conserven su URL.
+
 ## Etiquetas y purga (`Aralia\Cache\CacheInvalidator`)
 | Etiqueta | Qué cubre |
 |---|---|
 | `ara_home` | home |
+| `ara_shop` | tienda y categorías, incluidas variantes de tono |
 | `ara_p_<id>` | ficha del producto (una variación purga a su producto padre) |
 | `ara_c_<id>` | categoría |
 | `ara_s_<id>` | sección (`aralia_seccion`, T038) |

@@ -269,17 +269,19 @@ class AbuseLimits {
 	 *
 	 * @param string $session_id Identificador de sesión VÁLIDA ('' si no hay o no valida).
 	 * @param string $ip         IP.
-	 * @return array{allowed:bool,attempts:int,needs_turnstile:bool}
+	 * @param callable():bool|null $verify_challenge Verificación opcional en la Store API.
+	 * @return array{allowed:bool,attempts:int,needs_turnstile:bool,ip_limited?:bool}
 	 */
-	public function coupon_attempt( string $session_id, string $ip ): array {
+	public function coupon_attempt( string $session_id, string $ip, ?callable $verify_challenge = null ): array {
 		try {
 			$ip_key = $this->crypto->ip_key( $ip );
 			$by_ip  = $this->limiter->hit( $ip_key, 'coupon_ip', self::WINDOW );
-			if ( $by_ip > self::COUPON_ATTEMPTS_PER_IP ) {
+			if ( $by_ip > self::COUPON_ATTEMPTS_PER_IP && ( '' === $session_id || null === $verify_challenge || ! $verify_challenge() ) ) {
 				return array(
 					'allowed'         => false,
 					'attempts'        => $by_ip,
 					'needs_turnstile' => true,
+					'ip_limited'      => true,
 				);
 			}
 			$attempts = '' === $session_id

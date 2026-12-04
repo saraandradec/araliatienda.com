@@ -133,6 +133,34 @@ class StoreConfig {
 	}
 
 	/**
+	 * Crea la página editorial una sola vez y respeta sus ediciones y su estado.
+	 *
+	 * @return int ID de la página.
+	 * @throws \RuntimeException Si falla la creación de la página.
+	 */
+	public static function ensure_gift_page(): int {
+		$page = get_page_by_path( 'regalos', OBJECT, 'page' );
+		if ( $page instanceof \WP_Post ) {
+			return $page->ID;
+		}
+		$id = wp_insert_post(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => 'publish',
+				'post_name'    => 'regalos',
+				'post_title'   => 'Regalos',
+				'post_content' => '<!-- wp:paragraph --><p>Llega empacada, lista para regalar.</p><!-- /wp:paragraph -->' . "\n"
+					. '<!-- wp:paragraph --><p>Elige tus piezas y marca «Es un regalo» al finalizar la compra. Puedes escribir una tarjeta de hasta 90 caracteres e indicar quién recibe el pedido y la fecha deseada. El empaque va sin precios.</p><!-- /wp:paragraph -->',
+			),
+			true
+		);
+		if ( is_wp_error( $id ) ) {
+			throw new \RuntimeException( 'No se pudo crear la página Regalos.' );
+		}
+		return $id;
+	}
+
+	/**
 	 * Página de checkout (ID) o 0.
 	 *
 	 * @return int

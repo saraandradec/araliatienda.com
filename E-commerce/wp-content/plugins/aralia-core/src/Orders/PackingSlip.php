@@ -165,6 +165,12 @@ final class PackingSlip {
 				'phone'   => $order->get_shipping_phone() ? $order->get_shipping_phone() : $order->get_billing_phone(),
 				'notes'   => $order->get_customer_note(),
 			),
+			'gift'     => $order->get_meta( '_wc_other/aralia/is-gift' ) && $order->get_meta( '_wc_other/aralia/gift-auth' ) ? array(
+				'name'    => (string) $order->get_meta( '_wc_other/aralia/gift-recipient' ),
+				'phone'   => (string) $order->get_meta( '_wc_other/aralia/gift-phone' ),
+				'message' => (string) $order->get_meta( '_wc_other/aralia/gift-message' ),
+				'date'    => (string) $order->get_meta( '_wc_other/aralia/gift-date' ),
+			) : array(),
 			'lines'    => $lines,
 		);
 	}
@@ -240,6 +246,17 @@ final class PackingSlip {
 			$html .= '<br><em>Nota de la compradora: ' . $e( $ship['notes'] ) . '</em>';
 		}
 		$html .= '</div>';
+		if ( ! empty( $data['gift'] ) ) {
+			$gift  = $data['gift'];
+			$html .= '<section class="box"><h2>Regalo · Empaque sin precios</h2><p>Recibe: ' . $e( $gift['name'] ) . '<br>Celular: ' . $e( $gift['phone'] ) . '</p>';
+			if ( '' !== $gift['date'] ) {
+				$html .= '<p>Fecha deseada: ' . $e( $gift['date'] ) . '</p>';
+			}
+			if ( '' !== $gift['message'] ) {
+				$html .= '<p>Mensaje de la tarjeta: ' . $e( $gift['message'] ) . '</p>';
+			}
+			$html .= '</section>';
+		}
 		if ( $slip['has_missing'] ) {
 			$html .= '<div class="box miss">Atención: hay líneas sin stock (marcadas «SIN STOCK»). No empacar esas piezas.</div>';
 		}

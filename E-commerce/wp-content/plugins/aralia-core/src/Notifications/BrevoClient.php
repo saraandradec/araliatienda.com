@@ -106,6 +106,24 @@ class BrevoClient {
 	}
 
 	/**
+	 * Añade un correo confirmado a la lista, conservando sus bajas.
+	 *
+	 * @param string $email Correo confirmado.
+	 * @param int    $list_id ID de la lista.
+	 * @return bool
+	 */
+	public function add_to_list( string $email, int $list_id ): bool {
+		return $list_id > 0 && $this->is_configured() && (bool) is_email( $email ) && $this->post(
+			'https://api.brevo.com/v3/contacts',
+			array(
+				'email'         => $email,
+				'listIds'       => array( $list_id ),
+				'updateEnabled' => true,
+			)
+		);
+	}
+
+	/**
 	 * Envía un SMS transaccional a un móvil colombiano.
 	 *
 	 * @param string $phone   Celular.

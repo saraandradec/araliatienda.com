@@ -268,7 +268,7 @@ class Csp {
 			if ( preg_match( '/\bsrc\s*=/i', $m[1] ) ) {
 				continue;
 			}
-			if ( preg_match( '/\btype\s*=\s*["\']?([^"\'\s>]+)/i', $m[1], $t ) && ! preg_match( '#^(text|application)/(javascript|ecmascript)$|^module$#i', $t[1] ) ) {
+			if ( preg_match( '/\btype\s*=\s*["\']?([^"\'\s>]+)/i', $m[1], $t ) && ! preg_match( '#^(text|application)/(javascript|ecmascript)$|^(module|importmap)$#i', $t[1] ) ) {
 				continue;
 			}
 			if ( '' === trim( $m[2] ) ) {
@@ -296,8 +296,27 @@ class Csp {
 	 */
 	public static function register(): void {
 		add_action( 'template_redirect', array( self::class, 'start' ), 0 );
+		add_action( 'template_redirect', array( self::class, 'woocommerce_scripts' ), 1 );
 		add_filter( 'wp_script_attributes', array( self::class, 'add_nonce_attribute' ) );
 		add_filter( 'wp_inline_script_attributes', array( self::class, 'on_inline_script' ), 10, 2 );
+	}
+
+	/** Desactiva los diagnósticos públicos de WooCommerce y sustituye su inline clásico. */
+	public static function woocommerce_scripts(): void {
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG && class_exists( '\Automattic\WooCommerce\Blocks\DependencyDetection' ) && class_exists( '\Automattic\WooCommerce\Blocks\Package' ) ) {
+			$detection = \Automattic\WooCommerce\Blocks\Package::container()->get( \Automattic\WooCommerce\Blocks\DependencyDetection::class );
+			remove_action( 'wp_head', array( $detection, 'output_early_proxy_setup' ), 1 );
+			remove_action( 'wp_print_footer_scripts', array( $detection, 'output_script_registry' ), 1 );
+		}
+		add_action(
+			'wp_footer',
+			static function (): void {
+				if ( remove_action( 'wp_footer', 'wc_no_js' ) ) {
+					wp_print_inline_script_tag( "document.body.classList.replace('woocommerce-no-js', 'woocommerce-js');", array( 'id' => 'aralia-woocommerce-js' ) );
+				}
+			},
+			1
+		);
 	}
 
 	/**
@@ -389,7 +408,7 @@ class Csp {
 	public static function on_inline_script( $attributes, $data = '' ) {
 		if ( self::$collecting && is_string( $data ) && '' !== trim( $data ) && count( self::$inline_hashes ) < self::MAX_HASHES * 2 ) {
 			$type = is_array( $attributes ) && isset( $attributes['type'] ) ? (string) $attributes['type'] : '';
-			if ( '' === $type || preg_match( '#^(text|application)/(javascript|ecmascript)$|^module$#i', $type ) ) {
+			if ( '' === $type || preg_match( '#^(text|application)/(javascript|ecmascript)$|^(module|importmap)$#i', $type ) ) {
 				self::$inline_hashes[] = self::hash_of( $data );
 			}
 		}

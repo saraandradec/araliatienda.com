@@ -111,7 +111,18 @@ final class Taxonomies {
 				'assign_terms' => 'edit_products',
 			),
 		);
-		register_taxonomy( 'aralia_seccion', array( 'product' ), array_merge( $common, array( 'label' => 'Secciones' ) ) );
+		register_taxonomy(
+			'aralia_seccion',
+			array( 'product' ),
+			array_merge(
+				$common,
+				array(
+					'label'     => 'Secciones',
+					'public'    => true,
+					'query_var' => 'aralia_seccion',
+				)
+			)
+		);
 		register_taxonomy( 'aralia_paso', array( 'product' ), array_merge( $common, array( 'label' => 'Pasos de Full face' ) ) );
 		self::register_attribute_taxonomies();
 	}

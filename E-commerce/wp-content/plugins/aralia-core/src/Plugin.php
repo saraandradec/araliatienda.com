@@ -91,9 +91,39 @@ final class Plugin {
 		// El despliegue copia archivos (no activa el plugin): las migraciones también se aplican al cargar.
 		add_action( 'plugins_loaded', array( $this, 'maybe_migrate' ), 5 );
 		add_action( 'init', array( $this, 'register_security' ), 1 );
+		add_action( 'init', array( \Aralia\Cart\AddGroup::class, 'register' ) );
+		add_action( 'init', array( \Aralia\Cart\SideCart::class, 'register' ) );
+		add_action( 'woocommerce_init', array( \Aralia\Checkout\Fields::class, 'register' ) );
+		add_action( 'woocommerce_init', array( \Aralia\Checkout\GiftFields::class, 'register' ) );
+		add_action( 'woocommerce_init', array( \Aralia\Checkout\Municipalities::class, 'register' ) );
+		\Aralia\Setup\CityShipping::register();
+		\Aralia\Checkout\ThankYou::register();
+		\Aralia\Checkout\OrderAgainPage::register();
+		\Aralia\Checkout\PostPurchaseAccount::register();
+		add_action(
+			'init',
+			static function (): void {
+				wp_register_script(
+					'aralia-product-card-editor',
+					plugins_url( 'blocks/product-card/editor.js', ARALIA_CORE_FILE ),
+					array( 'wp-blocks', 'wp-block-editor', 'wp-element', 'wp-i18n' ),
+					ARALIA_CORE_VERSION,
+					true
+				);
+				register_block_type( ARALIA_CORE_DIR . 'blocks/product-card' );
+				register_block_type( ARALIA_CORE_DIR . 'blocks/side-cart' );
+				register_block_type( ARALIA_CORE_DIR . 'blocks/set-card' );
+			}
+		);
 		// La sesión de WooCommerce se inicia en `init` 0: sus filtros de duración tienen que existir antes (T086).
 		\Aralia\Cart\CartRules::register_session_filters();
 		\Aralia\Catalog\Taxonomies::register();
+		\Aralia\Sets\SetPostType::register();
+		\Aralia\Sets\FixedSets::register();
+		\Aralia\Neceser\Product::register();
+		add_action( 'template_redirect', array( \Aralia\FullFace\Routes::class, 'serve' ), 2 );
+		add_shortcode( 'aralia_product_sets', array( \Aralia\Sets\SetLinks::class, 'product_links' ) );
+		add_action( 'woocommerce_order_item_meta_start', array( \Aralia\Orders\ItemDisplay::class, 'heading' ), 10, 4 );
 		add_action( 'cli_init', array( $this, 'register_cli' ) );
 	}
 
@@ -107,6 +137,10 @@ final class Plugin {
 		\Aralia\Security\Csp::register();
 		\Aralia\Cache\PaymentPages::register();
 		( new \Aralia\Cache\CacheInvalidator() )->register();
+		\Aralia\Catalog\CatalogListing::register();
+		\Aralia\Admin\HomeSettings::register();
+		\Aralia\Admin\FullFaceScreen::register();
+		add_action( 'rest_api_init', array( \Aralia\Rest\FullFace::class, 'register' ) );
 		\Aralia\Catalog\ProductMeta::register();
 		\Aralia\Orders\PackingSlip::register();
 		\Aralia\Setup\ProvisionalShipping::register();
@@ -162,10 +196,26 @@ final class Plugin {
 		\Aralia\Orders\StateMachine::register();
 		\Aralia\Orders\StockOnCreate::register( static fn() => $crypto ? new \Aralia\Security\AbuseLimits( $limiter, $crypto ) : null );
 		\Aralia\Cart\CartRules::register( static fn() => $crypto ? new \Aralia\Security\AbuseLimits( $limiter, $crypto ) : null );
+		( new \Aralia\Checkout\AbuseGuard( static fn() => $crypto ? new \Aralia\Security\AbuseLimits( $limiter, $crypto ) : null ) )->register();
 		\Aralia\Orders\Expiry::register();
 		\Aralia\Rest\PaymentAttempt::register();
 		\Aralia\Rest\OrderStatus::register();
 		\Aralia\Rest\OrderAgain::register();
+		\Aralia\Rest\Availability::register();
+		\Aralia\Rest\SearchSuggest::register();
+		\Aralia\Analytics\Browser::register();
+		\Aralia\Analytics\OrderAttribution::register();
+		\Aralia\Analytics\OrderEvents::register();
+		\Aralia\Analytics\ServerEvents::register();
+		\Aralia\Rest\EarlyAccess::register(
+			$crypto ? new \Aralia\Notifications\EarlyAccess( $crypto, $limiter, new \Aralia\Notifications\BrevoClient() ) : null
+		);
+		// «Avísame cuando vuelva» (T094): sin llaves de privacidad no hay servicio (503), nunca se guardan contactos sin cifrar.
+		\Aralia\Rest\StockAlert::register(
+			static function () use ( $crypto, $limiter ): ?\Aralia\Notifications\StockAlerts {
+				return $crypto ? new \Aralia\Notifications\StockAlerts( $crypto, $limiter, new \Aralia\Notifications\BrevoClient( null, null, $limiter, $crypto ), new \Aralia\Privacy\Consents( $crypto ) ) : null;
+			}
+		);
 		\Aralia\Notifications\SmsUnsubscribe::register();
 		// Correos del pago (T070): los ganchos solo encolan; el envío corre en Action Scheduler.
 		( new \Aralia\Notifications\PaymentMail(

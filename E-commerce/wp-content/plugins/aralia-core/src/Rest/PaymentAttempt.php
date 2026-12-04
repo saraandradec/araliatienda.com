@@ -146,6 +146,9 @@ final class PaymentAttempt {
 		 * @param string $reference Referencia del intento.
 		 * @param string $tx_id     Transacción.
 		 */
+		if ( 'valid' === $verdict ) {
+			do_action( 'aralia_payment_attempt_verified_hint', $order->get_id() );
+		}
 		do_action( 'aralia_payment_attempt_hint', $order->get_id(), $reference, $tx_id );
 		if ( function_exists( 'as_enqueue_async_action' ) && function_exists( 'as_has_scheduled_action' ) && ! as_has_scheduled_action( self::HOOK, array( $order->get_id() ), 'aralia' ) ) {
 			as_enqueue_async_action( self::HOOK, array( $order->get_id() ), 'aralia' );

@@ -30,7 +30,7 @@ final class Templates {
 	 * @return array{subject:string,html:string,text:string}|null Null si el tipo no existe o falta el enlace de la acción.
 	 */
 	public static function render( string $kind, array $vars ): ?array {
-		$copy = self::copy( $kind, (string) ( $vars['number'] ?? '' ) );
+		$copy = self::copy( $kind, (string) ( $vars['number'] ?? '' ), (string) ( $vars['piece'] ?? '' ) );
 		$url  = (string) ( $vars['cta_url'] ?? '' );
 		if ( null === $copy || '' === $url || 0 !== strpos( $url, 'http' ) ) {
 			return null;
@@ -75,11 +75,19 @@ final class Templates {
 	 *
 	 * @param string $kind   Tipo.
 	 * @param string $number Número del pedido.
+	 * @param string $piece  Nombre de la pieza (solo `stock_alert_confirm`).
 	 * @return array{subject:string,title:string,body:string,cta:string}|null
 	 */
-	private static function copy( string $kind, string $number ): ?array {
+	private static function copy( string $kind, string $number, string $piece = '' ): ?array {
 		$n = '' !== $number ? ' #' . $number : '';
 		switch ( $kind ) {
+			case 'stock_alert_confirm':
+				return array(
+					'subject' => 'Confirma tu aviso',
+					'title'   => 'Confirma tu aviso',
+					'body'    => '' !== $piece ? 'Para avisarte cuando «' . $piece . '» vuelva, confirma tu correo. Si no fuiste tú, ignora este mensaje y no pasará nada.' : 'Confirma tu correo para que te avisemos cuando la pieza vuelva. Si no fuiste tú, ignora este mensaje.',
+					'cta'     => 'Confirmar mi aviso',
+				);
 			case 'received':
 				return array(
 					'subject' => 'Recibimos tu pedido' . $n,

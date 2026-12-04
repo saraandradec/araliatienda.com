@@ -7,14 +7,15 @@
 
 namespace Aralia\Shipping;
 
+use Aralia\Checkout\Municipalities;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
  * Pone la tarifa por ciudad (`CityRate`) en el carrito y el checkout. Si la ciudad no está en la lista de envíos, o la tarifa de su zona aún no está
  * definida (`aralia_rates`), NO ofrece ningún envío: WooCommerce no deja pagar sin un método de envío, así que el pago queda bloqueado.
  *
- * La lista de municipios nacionales sale del filtro `aralia_national_cities` (el catálogo DANE llega con los campos del checkout, T089); mientras
- * esté vacía solo se puede enviar a los diez municipios metropolitanos.
+ * Los destinos se comprueban contra el catálogo local DIVIPOLA, incluidas ciudades homónimas.
  */
 class CityRateMethod extends \WC_Shipping_Method {
 
@@ -78,14 +79,8 @@ class CityRateMethod extends \WC_Shipping_Method {
 	 * @return void
 	 */
 	public function calculate_shipping( $package = array() ): void {
-		$dest    = is_array( $package ) && isset( $package['destination'] ) && is_array( $package['destination'] ) ? $package['destination'] : array();
-		$city    = isset( $dest['city'] ) && is_string( $dest['city'] ) ? $dest['city'] : '';
-		$country = isset( $dest['country'] ) && is_string( $dest['country'] ) ? $dest['country'] : '';
-		$state   = isset( $dest['state'] ) && is_string( $dest['state'] ) ? $dest['state'] : '';
-		$rates   = get_option( CityRate::OPTION, array() );
-		$cities  = array_values( array_filter( (array) apply_filters( 'aralia_national_cities', array() ), 'is_string' ) );
-		// País y departamento vacíos NO se toleran: sin ellos no se puede garantizar la zona metropolitana (homónimos fuera de Antioquia).
-		$quote = CityRate::quote( $city, $cities, is_array( $rates ) ? $rates : array(), $country, $state );
+		$destination = is_array( $package ) ? ( $package['destination'] ?? array() ) : array();
+		$quote       = self::quote_destination( is_array( $destination ) ? $destination : array() );
 		if ( '' !== $quote['blocked'] || null === $quote['cost'] ) {
 			return; // Sin método de envío no hay pago: ciudad fuera de la lista o tarifa sin definir.
 		}
@@ -95,6 +90,33 @@ class CityRateMethod extends \WC_Shipping_Method {
 				'label' => CityRate::METRO === $quote['zone'] ? 'Envío a Medellín y área metropolitana' : 'Envío nacional',
 				'cost'  => $quote['cost'],
 			)
+		);
+	}
+
+	/**
+	 * Cotiza una dirección solo si municipio y departamento coinciden en DIVIPOLA.
+	 *
+	 * @param array<string,mixed> $destination Destino de WooCommerce.
+	 * @return array{zone:?string,cost:?float,blocked:string}
+	 */
+	public static function quote_destination( array $destination ): array {
+		$city    = is_string( $destination['city'] ?? null ) ? $destination['city'] : '';
+		$state   = is_string( $destination['state'] ?? null ) ? $destination['state'] : '';
+		$country = $destination['country'] ?? '';
+		if ( CityRate::COUNTRY !== $country || null === Municipalities::code( $city, $state ) ) {
+			return array(
+				'zone'    => null,
+				'cost'    => null,
+				'blocked' => 'city',
+			);
+		}
+		$zone  = CityRate::zone( $city, array(), $country, $state ) ?? CityRate::NATIONAL;
+		$rates = get_option( CityRate::OPTION, array() );
+		$cost  = CityRate::cost( $zone, is_array( $rates ) ? $rates : array() );
+		return array(
+			'zone'    => $zone,
+			'cost'    => $cost,
+			'blocked' => null === $cost ? 'rate' : '',
 		);
 	}
 }

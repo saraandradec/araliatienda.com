@@ -10,7 +10,7 @@
 	if ( window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) {
 		return;
 	}
-	var targets = document.querySelectorAll( '.ara-reveal' );
+	const targets = document.querySelectorAll( '.ara-reveal' );
 	if ( ! targets.length ) {
 		return;
 	}
@@ -23,7 +23,9 @@
 			y: 8,
 			duration: 1.2,
 			ease: 'power2.out',
-			scrollTrigger: window.ScrollTrigger ? { trigger: el, start: 'top 90%', once: true } : null,
+			scrollTrigger: window.ScrollTrigger
+				? { trigger: el, start: 'top 90%', once: true }
+				: null,
 		} );
 	} );
 } )();

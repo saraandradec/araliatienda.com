@@ -178,7 +178,7 @@ Descuento al crear el pedido y devolución al cancelarlo, con vencimiento propio
 `id`, `subject_hash` (HMAC-SHA256 de correo/celular normalizado, R-23), `contact_enc` (cifrado con `ARALIA_PII_KEY`), `purpose` (enum: `order`, `stock_alert`, `early_access`, `newsletter`, `sms`), `text_version`, `channel`, `ip_hash`, `created_at`, `revoked_at`, `claim_in_progress` (bool, FR-083). Retención: tratamiento + 5 años.
 
 ### `aralia_stock_alerts` — "Avísame cuando vuelva" (FR-008)
-`id`, `product_id`, `variation_id`, `subject_hash` (HMAC), `channel` (email/sms), `contact_enc`, `consent_id`, `created_at`, `notified_at`. Único (`product_id`, `variation_id`, `subject_hash`). Un set agotado registra un aviso por cada pieza agotada del set. Purga: `notified_at` + 90 días.
+`id`, `product_id`, `variation_id`, `subject_hash` (HMAC), `channel` (email/sms), `contact_enc`, `consent_id`, `created_at`, `notified_at`. Único (`product_id`, `variation_id`, `subject_hash`). Un set agotado registra un aviso por cada pieza agotada del set. La migración 0003 añade `confirmed_at`, `confirm_hash` (HMAC), `confirm_expires_at` y `confirm_attempts`. Purga: `notified_at` + 90 días o 7 días desde la creación si el aviso sigue sin confirmar.
 
 ### `aralia_early_access` — lista anticipada (FR-013)
 `id`, `subject_hash` (HMAC del correo; y `phone_hash`), `email_enc`, `phone_enc`, `consent_id`, `email_confirmed_at`, `phone_confirmed_at`, `created_at`, `brevo_synced_at`. Doble confirmación por correo; celular confirmado por código antes de cualquier SMS (R-12).

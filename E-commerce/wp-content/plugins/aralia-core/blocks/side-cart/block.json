@@ -1,0 +1,11 @@
+{
+	"apiVersion": 3,
+	"name": "aralia/side-cart",
+	"title": "Carrito lateral Aralía",
+	"category": "woocommerce",
+	"supports": { "html": false, "interactivity": { "clientNavigation": true } },
+	"viewScript": "file:./view.js",
+	"style": "file:./style.css",
+	"render": "file:./render.php",
+	"textdomain": "aralia"
+}

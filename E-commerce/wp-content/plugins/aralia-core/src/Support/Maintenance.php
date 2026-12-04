@@ -107,15 +107,18 @@ class Maintenance {
 	 */
 	public function daily(): array {
 		global $wpdb;
-		$audit = new AuditLog();
-		$out   = array(
+		$audit                                  = new AuditLog();
+		$out                                    = array(
 			'audit_purged'                          => $audit->purge_older_than( 365 ),
 			'audit_ip_wiped'                        => $audit->anonymize_ip_older_than( 90 ),
 			'alerts_purged'                         => 0,
 			// Eventos de pago NO autenticados (checksum inválido): 30 días; los autenticados se conservan 5 años (FR-054).
 			'payment_events_unauthenticated_purged' => class_exists( '\\Aralia\\Guard\\PaymentEvents' ) ? \Aralia\Guard\PaymentEvents::purge_unauthenticated( 30 ) : 0,
 		);
-		$table = Migrator::tables()['stock_alerts'];
+		$out['stock_alerts_unconfirmed_purged'] = \Aralia\Notifications\StockAlerts::purge_unconfirmed();
+		$out['order_attribution_purged']        = \Aralia\Analytics\OrderAttribution::purge();
+		$out['early_access_unconfirmed_purged'] = \Aralia\Notifications\EarlyAccess::purge_unconfirmed();
+		$table                                  = Migrator::tables()['stock_alerts'];
 		for ( $i = 0; $i < 20; $i++ ) {
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
 			$n = (int) $wpdb->query( "DELETE FROM `{$table}` WHERE notified_at IS NOT NULL AND notified_at < UTC_TIMESTAMP() - INTERVAL 90 DAY LIMIT 1000" );

@@ -1,0 +1,38 @@
+.ara-side-cart-trigger { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 44px; }
+.ara-side-cart dialog {
+	position: fixed;
+	inset: 0 0 0 auto;
+	margin: 0;
+	width: min(100%, 29rem);
+	max-width: 100%;
+	height: 100%;
+	max-height: 100%;
+	border: 0;
+	padding: 0;
+	box-sizing: border-box;
+	background: var(--wp--preset--color--cream, #fff);
+	color: var(--wp--preset--color--plum-deep, #211821);
+}
+.ara-side-cart dialog[open] { display: flex; flex-direction: column; }
+.ara-side-cart dialog::backdrop { background: rgb(0 0 0 / 50%); }
+body:has(.ara-side-cart dialog[open]) { overflow: hidden; }
+.ara-side-cart-header, .ara-side-cart-footer { padding: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.ara-side-cart-header { border-bottom: 1px solid currentColor; }
+.ara-side-cart-footer { flex-wrap: wrap; border-top: 1px solid currentColor; }
+.ara-side-cart-header h2 { margin: 0; }
+.ara-side-cart-content { flex: 1; min-height: 0; overflow: auto; padding-inline: 1rem; }
+.ara-side-cart ul { margin: 0; padding: 0; list-style: none; }
+.ara-side-cart-items .ara-cart-line { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: 0.75rem; padding-block: 0.75rem; border-bottom: 1px solid currentColor; }
+.ara-side-cart-items img { width: 3.5rem; height: 3.5rem; object-fit: cover; }
+.ara-side-cart-items p { margin-block: 0.25rem; }
+.ara-side-cart button, .ara-side-cart input { min-height: 44px; font: inherit; }
+.ara-side-cart-content button { margin-inline-end: 0.5rem; }
+.ara-side-cart input[type="number"] { width: 4rem; margin-inline: 0.5rem; }
+.ara-side-cart input[name="code"] { width: min(100%, 14rem); box-sizing: border-box; display: block; }
+.ara-side-cart button { cursor: pointer; }
+.ara-side-cart progress { width: 100%; }
+.ara-side-cart [hidden] { display: none !important; }
+@media (max-width: 30rem) {
+	.ara-header:has(.ara-side-cart) { gap: 0.375rem; padding-inline: 0.5rem; }
+	.ara-header:has(.ara-side-cart) > .wp-block-group { gap: 0.375rem; }
+}
