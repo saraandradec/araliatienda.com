@@ -71,7 +71,7 @@
   },
   "scripts": {
     "lint": "phpcs",
-    "stan": "phpstan analyse --memory-limit=1G",
+    "stan": "phpstan analyse --memory-limit=2G",
     "test": "phpunit --testsuite unit",
     "test:integration": "phpunit --testsuite integration",
     "test:contract": "phpunit --testsuite contract"

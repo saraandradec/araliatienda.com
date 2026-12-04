@@ -14,3 +14,5 @@ parameters:
     scanDirectories:
         - wp-content/plugins/wompi-portal-de-pagos
     treatPhpDocTypesAsCertain: false
+    parallel:
+        maximumNumberOfProcesses: 2
