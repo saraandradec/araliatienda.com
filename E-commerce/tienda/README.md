@@ -27,3 +27,15 @@ npm test
 PUBLIC_ORIGIN=https://araliatienda.com docker compose up -d --build
 ```
 Todos los datos persistentes (`tienda.sqlite`, `clave-panel.txt`, `wompi.env` y `uploads/`) se guardan en `./datos` (montado en `/data`), por lo que hacer copias de seguridad o replicar la tienda para otra marca solo requiere copiar la carpeta del proyecto sin `datos/`.
+
+## Despliegue en Railway (Plan Hobby · $5 USD/mes)
+1. **Crear proyecto:** en Railway → *New Project* → *Deploy from GitHub repo* → `saraandradec/araliatienda.com` (rama `integracion`) y en *Settings → Root Directory* indicar `E-commerce/tienda`.
+2. **Montar volumen persistente:** en el servicio → *Volumes → Add Volume* con ruta de montaje `/data` (aquí viven `tienda.sqlite`, `uploads/` y `clave-panel.txt`).
+3. **Variables de entorno (*Variables*):**
+   - `PUBLIC_ORIGIN=https://araliatienda.com`
+   - `ARALIA_DATA_DIR=/data`
+   - `WOMPI_PUBLIC_KEY` (`pub_test_...` para Sandbox o `pub_prod_...` para Producción)
+   - `WOMPI_INTEGRITY_SECRET` (`test_integrity_...` o `prod_integrity_...`)
+   - `WOMPI_EVENTS_SECRET` (`test_events_...` o `prod_events_...`)
+4. **Dominio y Wompi:** en *Settings → Networking → Custom Domain* agregar `araliatienda.com`, configurar el registro DNS que indique Railway (HTTPS automático), y en el panel de Wompi registrar la URL de eventos `https://araliatienda.com/wompi/eventos`.
+
